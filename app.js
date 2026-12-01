@@ -1,6 +1,6 @@
 import * as E from './engine.js';
 
-const APP_VERSION = '0.1.0';
+const APP_VERSION = '0.2.0';
 const MODELS = {
   lite: 'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task',
   full: 'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_full/float16/1/pose_landmarker_full.task',
@@ -24,7 +24,7 @@ const store = {
   get(k, d) { try { const v = localStorage.getItem('rc_' + k); return v ? JSON.parse(v) : d; } catch { return d; } },
   set(k, v) { try { localStorage.setItem('rc_' + k, JSON.stringify(v)); } catch { /* storage full or blocked */ } },
 };
-const settings = Object.assign({ pullupStage: 1, restSec: 60, voice: true, model: 'lite', facing: 'user' }, store.get('settings', {}));
+const settings = Object.assign({ pullupStage: 1, restSec: 60, voice: true, talk: 'chatty', beep: true, model: 'lite', facing: 'user' }, store.get('settings', {}));
 const saveSettings = () => store.set('settings', settings);
 const weights = store.get('weights', {});
 const log = store.get('log', []);
@@ -33,14 +33,38 @@ const log = store.get('log', []);
 const app = document.getElementById('app');
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const exName = (id) => E.EXERCISES[id]?.name || id;
+const sayName = (n) => String(n).replace(' / ', ' or ').replace(/\(.*?\)/g, '');
 const fmtDate = (d) => new Date(d).toLocaleDateString('en-ZA', { weekday: 'long', day: 'numeric', month: 'long' });
 
-function speak(text, { interrupt = false } = {}) {
+const TALK = { quiet: 0, normal: 1, chatty: 2 };
+/** level 0 = always (counts, form cues), 1 = normal coaching, 2 = chatty extras */
+function speak(text, { interrupt = false, level = 0 } = {}) {
   if (!settings.voice || !('speechSynthesis' in window) || !text) return;
+  if (level > (TALK[settings.talk] ?? 2)) return;
   if (interrupt) speechSynthesis.cancel();
   const u = new SpeechSynthesisUtterance(text);
   u.rate = 1.05; u.lang = 'en-GB';
   speechSynthesis.speak(u);
+}
+const pick = (arr) => arr[Math.floor(Math.random() * arr.length)];
+const PRAISE = ['Good', 'Nice', 'Solid', 'Great control', 'Good rep', 'Strong'];
+let actx = null;
+function unlockAudio() {
+  try { actx = actx || new (window.AudioContext || window.webkitAudioContext)(); if (actx.state === 'suspended') actx.resume(); } catch { /* no audio */ }
+}
+const TONES = { rep: [[880, 0.09]], partial: [[300, 0.18]], done: [[880, 0.1], [1320, 0.2]], tick: [[660, 0.06]], go: [[1046, 0.3]], warn: [[440, 0.08], [440, 0.08]] };
+function beep(kind = 'rep') {
+  if (!settings.beep) return;
+  try {
+    unlockAudio(); if (!actx) return;
+    let t = actx.currentTime;
+    for (const [f, d] of TONES[kind] || TONES.rep) {
+      const o = actx.createOscillator(); const g = actx.createGain();
+      o.type = 'sine'; o.frequency.value = f;
+      g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.6, t + 0.01); g.gain.exponentialRampToValueAtTime(0.0001, t + d);
+      o.connect(g).connect(actx.destination); o.start(t); o.stop(t + d + 0.02); t += d + 0.05;
+    }
+  } catch { /* ignore */ }
 }
 let wakeLock = null;
 async function keepAwake(on) {
@@ -100,6 +124,23 @@ function drawSkeleton(canvas, video, lms, color) {
     if ((lms[i].visibility ?? 1) < 0.4) continue;
     const [x, y] = P(lms[i]); ctx.beginPath(); ctx.arc(x, y, 5, 0, Math.PI * 2); ctx.fill();
   }
+}
+
+function repLine(n, target, clean, cleanStreak) {
+  let extra = '';
+  if (target) {
+    const left = target - n;
+    if (left === 1) extra = 'Last one';
+    else if (left === 2) extra = 'Two more';
+    else if (target >= 8 && n === Math.ceil(target / 2)) extra = 'Halfway';
+  }
+  if (!extra && clean && cleanStreak > 0 && cleanStreak % 3 === 0 && (TALK[settings.talk] ?? 2) >= 2) extra = pick(PRAISE);
+  return extra && (TALK[settings.talk] ?? 2) >= 1 ? `${n}. ${extra}` : String(n);
+}
+function faultLabel(ex, id) {
+  const c = (ex.checks || []).find((x) => x.id === id);
+  if (c) return c.label;
+  return { chin: 'chin height', slow: 'lowering speed' }[id] || id;
 }
 
 // ---------------- views ----------------
@@ -191,8 +232,8 @@ function startSession({ routineId, practice }) {
     routineName: practice ? `Practice: ${exName(practice)}` : E.ROUTINES[routineId].name,
     week: E.planWeek().cycle, date: new Date().toISOString(), steps, i: 0, results: [],
   };
-  keepAwake(true);
-  speak(practice ? `Practice ${exName(practice)}` : `Starting ${session.routineName}`, { interrupt: true });
+  keepAwake(true); unlockAudio();
+  speak(practice ? `Practice ${sayName(exName(practice))}` : `Let's go. ${sayName(session.routineName)}. ${steps.length} sets today.`, { interrupt: true, level: 1 });
   runStep();
 }
 
@@ -231,11 +272,24 @@ async function runStep() {
   const $cue = document.getElementById('cue');
   const $status = document.getElementById('status');
   const setCue = (text, cls = '') => { $cue.textContent = text; $cue.className = 'cue ' + cls; };
+  const amount = step.unit === 'sec' ? `${step.target} seconds` : target ? `${target} reps` : 'as many as you can, stop one or two before failure';
+  const prev = session.steps[session.i - 1];
+  const firstOfExercise = !prev || prev.ex !== step.ex || prev.block !== step.block;
+  const faceText = E.FACE[step.ex] ? `${E.FACE[step.ex]} About 2 and a half to 3 metres away, whole body in the frame.` : '';
+  if (!manual && faceText && (firstOfExercise || step.label)) { setCue(E.FACE[step.ex], ''); }
+  if (!manual && faceText && firstOfExercise) speak(faceText, { interrupt: true });
+  speak(`${step.label ? step.label : `Set ${step.set} of ${step.sets}`}. ${sayName(ex.name)}. ${amount}${res.weight ? `, ${res.weight} kilos` : ''}.`, { level: 1 });
+  if (E.TIPS[step.ex] && (step.set === 1 || Math.random() < 0.5)) speak(pick(E.TIPS[step.ex]), { level: 2 });
 
   let finished = false;
   const finish = () => {
     if (finished) return; finished = true;
     stopLoop();
+    const nFaults = Object.values(res.faults).reduce((a, b) => a + b, 0);
+    const top = Object.entries(res.faults).sort((a, b) => b[1] - a[1])[0];
+    const what = step.unit === 'sec' ? `${Math.round(res.holdSec)} seconds` : `${res.reps} reps`;
+    beep('done');
+    speak(`Set done. ${what}${nFaults && top ? `. Next time, watch the ${faultLabel(ex, top[0])}` : (res.reps || res.holdSec) && !manual ? ', clean set' : ''}.`, { level: 1 });
     res.avgRepSec = res.repMs.length ? +(res.repMs.reduce((a, b) => a + b, 0) / res.repMs.length / 1000).toFixed(1) : null;
     delete res.repMs;
     session.results.push(res);
@@ -249,7 +303,7 @@ async function runStep() {
 
   if (manual) {
     const $m = document.getElementById('mcount');
-    const upd = (d) => { res.reps = Math.max(0, res.reps + d); $m.textContent = res.reps; if (d > 0) speak(String(res.reps), { interrupt: true }); if (target && res.reps >= target) { speak('Set done'); setTimeout(finish, 800); } };
+    const upd = (d) => { res.reps = Math.max(0, res.reps + d); $m.textContent = res.reps; if (d > 0) { beep('rep'); speak(repLine(res.reps, target, false, 0), { interrupt: true }); } if (target && res.reps >= target) setTimeout(finish, 800); };
     document.getElementById('plus').onclick = () => upd(1);
     document.getElementById('minus').onclick = () => upd(-1);
     return;
@@ -273,9 +327,10 @@ async function runStep() {
   const hold = ex.mode === 'hold' ? new E.HoldTimer() : null;
   const monitor = new E.FormMonitor(ex.checks || []);
   let lastFastCue = -1e9; let lastPartialCue = -1e9; let chinMax = -1; let lastSeen = performance.now(); let lastSpokenSec = 0;
+  let seenOnce = false; let lastVisCue = -1e9; let sideMissingSince = null; let cleanStreak = 0;
   const myLoop = ++loopId;
   $status.textContent = 'Tracking';
-  setCue(VIEW_HINT[ex.view] || 'Get into position', '');
+  setCue(E.FACE[step.ex] || VIEW_HINT[ex.view] || 'Get into position', '');
 
   const tick = () => {
     if (myLoop !== loopId) return;
@@ -288,10 +343,13 @@ async function runStep() {
       drawSkeleton(canvas, video, norm, '#4fd1a5');
       if (norm && world) {
         lastSeen = t;
+        if (!seenOnce) { seenOnce = true; speak('I can see you. Start when ready.', { level: 2 }); }
         const pose = new E.Pose(world, norm);
         if (counter) {
           const v = ex.metric(pose);
           $status.textContent = v == null ? 'Turn so the camera sees your working side' : `Tracking · ${Math.round(v)}`;
+          if (v == null) { sideMissingSince ??= t; if (t - sideMissingSince > 3000 && t - lastVisCue > 10000) { lastVisCue = t; speak(`I can't see you clearly. ${faceText || 'Whole body in the frame.'}`, { level: 1 }); } }
+          else sideMissingSince = null;
           const active = counter.state === 'out';
           const cue = monitor.update(pose, t, active);
           if (cue) { setCue(cue, 'warn'); speak(cue); }
@@ -305,14 +363,16 @@ async function runStep() {
             if (ex.minDescentMs && ev.ms < ex.minDescentMs) faults.push('slow');
             for (const f of faults) res.faults[f] = (res.faults[f] || 0) + 1;
             chinMax = -1;
-            speak(String(res.reps), { interrupt: true });
+            cleanStreak = faults.length || ev.tooFast ? 0 : cleanStreak + 1;
+            beep('rep');
+            speak(repLine(res.reps, target, !faults.length && !ev.tooFast, cleanStreak), { interrupt: true });
             if (ev.tooFast) { res.fast++; if (t - lastFastCue > 6000) { lastFastCue = t; setCue(ex.fastCue || 'Slow down', 'warn'); speak(ex.fastCue || 'Slow down'); } }
             else if (faults.includes('chin')) { setCue('Get your chin over the bar', 'warn'); speak('Chin over the bar'); }
             else if (faults.includes('slow')) { setCue('Slower: 3 to 5 seconds down', 'warn'); speak('Slower, three to five seconds'); }
             else if (!faults.length) setCue('Good rep', 'good');
-            if (target && res.reps >= target) { speak('Set done'); setCue('Set done', 'good'); setTimeout(finish, 1200); }
+            if (target && res.reps >= target) { setCue('Set done', 'good'); setTimeout(finish, 1200); }
           } else if (ev?.type === 'partial') {
-            res.partials++;
+            res.partials++; cleanStreak = 0; beep('partial');
             if (t - lastPartialCue > 3000) { lastPartialCue = t; setCue(ex.partialCue || 'Full range', 'warn'); speak(ex.partialCue || 'Full range'); }
             monitor.endRep();
           }
@@ -324,13 +384,14 @@ async function runStep() {
           $status.textContent = inPos ? 'Holding' : 'Get into position';
           const cue = monitor.update(pose, t, inPos);
           if (cue) { setCue(cue, 'warn'); speak(cue); }
-          if (sec !== lastSpokenSec && sec > 0 && (sec % 10 === 0 || (step.target - sec <= 3 && step.target - sec > 0))) { lastSpokenSec = sec; speak(String(step.target - sec <= 3 ? step.target - sec : sec), { interrupt: true }); }
+          if (sec !== lastSpokenSec && sec > 0 && (sec % 10 === 0 || (step.target - sec <= 3 && step.target - sec > 0))) { lastSpokenSec = sec; beep('tick'); speak(String(step.target - sec <= 3 ? step.target - sec : sec), { interrupt: true }); }
           res.holdSec = ms / 1000;
-          if (step.target && sec >= step.target) { speak('Done'); setTimeout(() => { monitor.endRep(); finish(); }, 300); return; }
+          if (step.target && sec >= step.target) { setTimeout(() => { monitor.endRep(); finish(); }, 300); return; }
         }
       } else {
         drawSkeleton(canvas, video, null);
         if (t - lastSeen > 1500) $status.textContent = 'Step back so your whole body is in view';
+        if (t - lastSeen > 3000 && t - lastVisCue > 10000) { lastVisCue = t; speak(seenOnce ? "I can't see you. Step back into the frame." : `Get into position. ${faceText || 'Whole body in the frame.'}`, { level: 1 }); }
       }
     }
     requestAnimationFrame(tick);
@@ -356,7 +417,7 @@ function rest(sec, nxt) {
       <div class="clock" id="clock">${left}</div>
       <p>Next: <b>${esc(ex.name)}</b> · ${nxt.label ? esc(nxt.label) : `set ${nxt.set} of ${nxt.sets}`}</p>
       ${ex.mode !== 'hold' && ex.mode !== 'manual' ? `<p><label class="muted">Weight (kg) <input type="number" inputmode="decimal" step="0.5" min="0" id="w" value="${weights[nxt.ex] ?? ''}" placeholder="–"></label></p>` : ''}
-      <p class="hint">${esc(VIEW_HINT[ex.view] || '')}</p>
+      <p class="hint">${esc(E.FACE[nxt.ex] || VIEW_HINT[ex.view] || '')}</p>
       ${ex.link ? `<p><a href="${ex.link}" target="_blank" rel="noopener">Darebee pictures</a></p>` : ''}
       <div class="row" style="justify-content:center;margin-top:18px">
         <button class="btn" id="plus30">+30 s</button>
@@ -368,6 +429,9 @@ function rest(sec, nxt) {
   if (w) w.onchange = () => { const v = parseFloat(w.value); if (Number.isFinite(v)) weights[nxt.ex] = v; else delete weights[nxt.ex]; store.set('weights', weights); };
   const myLoop = ++loopId;
   const clock = document.getElementById('clock');
+  speak(`Rest ${sec} seconds. Next, ${sayName(ex.name)}${nxt.label ? `, ${nxt.label}` : `, set ${nxt.set} of ${nxt.sets}`}.`, { level: 1 });
+  const cur = session.steps[session.i - 1];
+  if (E.FACE[nxt.ex] && (!cur || cur.ex !== nxt.ex)) speak(E.FACE[nxt.ex], { level: 1 });
   const go = () => { if (myLoop !== loopId) return; stopLoop(); runStep(); };
   document.getElementById('skip').onclick = go;
   document.getElementById('plus30').onclick = () => { left += 30; clock.textContent = left; };
@@ -375,9 +439,10 @@ function rest(sec, nxt) {
   const iv = setInterval(() => {
     if (myLoop !== loopId) { clearInterval(iv); return; }
     left--; clock.textContent = Math.max(0, left);
-    if (left === 10) speak(`10 seconds. Next, ${ex.name}`);
-    if (left <= 3 && left > 0) speak(String(left), { interrupt: true });
-    if (left <= 0) { clearInterval(iv); speak('Go', { interrupt: true }); go(); }
+    if (left === 30 && sec >= 45) speak(pick(['30 seconds. Shake it out and breathe.', '30 seconds left. Sip some water.', 'Halfway through your rest. Breathe deep.']), { level: 2 });
+    if (left === 10) speak(`10 seconds. Get ready for ${sayName(ex.name)}.`, { level: 1 });
+    if (left <= 3 && left > 0) { beep('tick'); speak(String(left), { interrupt: true, level: 1 }); }
+    if (left <= 0) { clearInterval(iv); beep('go'); speak('Go', { interrupt: true }); go(); }
   }, 1000);
 }
 
@@ -387,7 +452,8 @@ function endSession() {
   if (!s) { home(); return; }
   const rec = { id: s.id, date: s.date, routineId: s.routineId, routineName: s.routineName, week: s.week, sets: s.results };
   if (rec.sets.length && !s.practice) { log.push(rec); store.set('log', log); }
-  speak('Session complete. Nice work.');
+  const totalReps = rec.sets.reduce((a, x) => a + (x.reps || 0), 0);
+  speak(rec.sets.length ? `Session complete. ${rec.sets.length} sets and ${totalReps} reps. Nice work, see you next session.` : 'Session ended.', { level: 1 });
   summary(rec, s.practice);
 }
 
@@ -433,7 +499,10 @@ function settingsView() {
       <li class="row between"><span>Pull-up stage<br><span class="small muted">1 hang · 2 thick band · 3 thin band · 4 strict</span></span>
         <select id="stage">${[1, 2, 3, 4].map((n) => `<option ${n === settings.pullupStage ? 'selected' : ''}>${n}</option>`).join('')}</select></li>
       <li class="row between"><span>Rest between sets (s)</span><input type="number" id="rest" min="0" step="15" value="${settings.restSec}"></li>
-      <li class="row between"><span>Voice cues</span><input type="checkbox" id="voice" ${settings.voice ? 'checked' : ''} style="width:26px;height:26px"></li>
+      <li class="row between"><span>Voice</span><input type="checkbox" id="voice" ${settings.voice ? 'checked' : ''} style="width:26px;height:26px"></li>
+      <li class="row between"><span>Coach talk<br><span class="small muted">Quiet: counts + form only · Chatty: tips and encouragement</span></span>
+        <select id="talk">${['quiet', 'normal', 'chatty'].map((k) => `<option value="${k}" ${settings.talk === k ? 'selected' : ''}>${k[0].toUpperCase() + k.slice(1)}</option>`).join('')}</select></li>
+      <li class="row between"><span>Beeps</span><input type="checkbox" id="beep" ${settings.beep ? 'checked' : ''} style="width:26px;height:26px"></li>
       <li class="row between"><span>Pose model<br><span class="small muted">Full is more accurate, Lite is faster</span></span>
         <select id="model"><option value="lite" ${settings.model === 'lite' ? 'selected' : ''}>Lite</option><option value="full" ${settings.model === 'full' ? 'selected' : ''}>Full</option></select></li>
       <li class="row between"><span>Camera</span>
@@ -442,7 +511,7 @@ function settingsView() {
     <button class="btn block" id="export">Export all sessions (JSON)</button>
     <p class="hint">Data is stored only in this browser on this phone. Export it before clearing browser data.</p>`;
   const bind = (id, key, conv) => { document.getElementById(id).onchange = (e) => { settings[key] = conv(e.target.type === 'checkbox' ? e.target.checked : e.target.value); saveSettings(); }; };
-  bind('stage', 'pullupStage', Number); bind('rest', 'restSec', (v) => Math.max(0, Number(v) || 0)); bind('voice', 'voice', Boolean); bind('model', 'model', String); bind('facing', 'facing', String);
+  bind('stage', 'pullupStage', Number); bind('rest', 'restSec', (v) => Math.max(0, Number(v) || 0)); bind('voice', 'voice', Boolean); bind('talk', 'talk', String); bind('beep', 'beep', Boolean); bind('model', 'model', String); bind('facing', 'facing', String);
   document.getElementById('export').onclick = () => {
     const blob = new Blob([JSON.stringify({ version: APP_VERSION, exported: new Date().toISOString(), weights, log }, null, 2)], { type: 'application/json' });
     const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `repcoach-${new Date().toISOString().slice(0, 10)}.json`; a.click();

@@ -528,3 +528,57 @@ function labelFor(exId, id) {
   if (id === 'slow') return 'descent too fast';
   return id;
 }
+
+// ---------- coaching tips (spoken at the start of a set) ----------
+export const TIPS = {
+  push_up: ['Hands under your shoulders, squeeze your glutes.', 'Elbows at about 45 degrees, chest all the way down.'],
+  chest_press: ['Shoulder blades pinched together, feet planted.', 'Lower slowly, press up strong.'],
+  tri_ext: ['Elbows point to the ceiling, only your forearms move.', 'Brace your core so your back stays neutral.'],
+  shoulder_press: ['Ribs down, squeeze your glutes, press straight up.', "Don't lean back. Lock out overhead."],
+  lateral_raise: ['Lead with your elbows, stop at shoulder height.', 'Soft bend in the arms, no swinging.'],
+  row: ['Hinge forward, flat back, pull elbows to your hips.', 'Squeeze your shoulder blades at the top.'],
+  curl: ['Elbows pinned to your sides.', 'Lower slowly, the way down counts too.'],
+  db_deadlift: ['Push your hips back, flat back, dumbbells close to your legs.', 'Stand tall by squeezing your glutes, not leaning back.'],
+  rear_delt: ['Hinge forward, arms out wide like wings.', 'Light weight, slow and controlled.'],
+  upright_row: ['Lead with your elbows, stop at shoulder height.', 'Keep the dumbbells close to your body.'],
+  goblet_squat: ['Weight on your whole foot, chest up.', 'Sit between your heels, knees follow your toes.'],
+  reverse_lunge: ['Step back, drop your back knee straight down.', 'Stay tall, push through your front heel.'],
+  glute_bridge: ['Drive through your heels, squeeze at the top.', 'Ribs down, no arching your lower back.'],
+  forward_bend: ['Hands behind your head, hinge at the hips, flat back.', 'Hold two seconds at the bottom.'],
+  shoulder_taps: ['Feet a bit wider, hips still.', 'Tap slowly, like a glass of water on your back.'],
+  up_down_plank: ['Keep your hips level as you switch.', 'Squeeze your glutes the whole time.'],
+  side_bridge: ['Elbow under your shoulder, lift your hips high.', 'Body in one line from head to feet.'],
+  dead_hang: ['Relax your shoulders and breathe.', 'Full grip, let your body hang long.'],
+  scap_pull: ['Arms straight, pull your shoulders down away from your ears.'],
+  band_pullup: ['Chest up, pull your elbows to your ribs.', 'Chin over the bar, then lower slowly.'],
+  pullup: ['Start from a dead hang, chest to the bar.', 'Control the way down.'],
+  negative: ['Jump to the top, then lower for three to five seconds.', 'Fight gravity all the way down.'],
+  plank: ['Forearms down, squeeze glutes and abs.', 'Straight line from head to heels.'],
+  stabilizer: ['Follow the Darebee card, 30 seconds per hold.'],
+};
+
+// ---------- how to face the camera (spoken before the first set of each exercise) ----------
+export const FACE = {
+  push_up: 'Get into push-up position side-on to the phone, so it sees you from the side.',
+  chest_press: 'Lie down side-on to the phone, so it sees you from the side.',
+  tri_ext: 'Stand side-on to the phone, so it sees your profile.',
+  shoulder_press: 'Face the phone, or stand side-on. Both work.',
+  lateral_raise: 'Face the phone straight on, so it sees both arms.',
+  row: 'Stand side-on to the phone, so it sees your back angle.',
+  curl: 'Stand side-on to the phone, so it sees your elbow.',
+  db_deadlift: 'Stand side-on to the phone, so it sees your back and hips.',
+  rear_delt: 'Face the phone, so it sees both arms.',
+  upright_row: 'Face the phone straight on.',
+  goblet_squat: 'Stand side-on to the phone, so it sees your hips and knees.',
+  reverse_lunge: 'Stand side-on to the phone.',
+  glute_bridge: 'Lie on your back side-on to the phone, so it sees your hips.',
+  forward_bend: 'Stand side-on to the phone, so it sees your back.',
+  shoulder_taps: 'Get into a high plank with your head towards the phone.',
+  up_down_plank: 'Get into a plank side-on to the phone.',
+  side_bridge: 'Lie on your side facing the phone.',
+  dead_hang: 'Hang facing the phone, with the bar and your whole body in view.',
+  band_pullup: 'Hang facing the phone, with the bar and your whole body in view.',
+  pullup: 'Hang facing the phone, with the bar and your whole body in view.',
+  negative: 'Face the phone, with the bar and your whole body in view.',
+  plank: 'Get into a plank side-on to the phone.',
+};
