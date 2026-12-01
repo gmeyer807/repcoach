@@ -1,0 +1,61 @@
+:root {
+  --bg: #0f1115; --card: #181b22; --line: #262a33; --text: #eef0f4; --muted: #9aa1ad;
+  --accent: #4fd1a5; --accent-ink: #062a1e; --warn: #f5b84b; --bad: #f2716b; --radius: 14px;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
+  font: 16px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+main { max-width: 640px; margin: 0 auto; padding: max(16px, env(safe-area-inset-top)) 16px calc(24px + env(safe-area-inset-bottom)); }
+h1 { font-size: 26px; margin: 4px 0 2px; letter-spacing: -0.01em; }
+h2 { font-size: 18px; margin: 22px 0 10px; color: var(--muted); font-weight: 600; text-transform: uppercase; letter-spacing: .06em; }
+p { margin: 6px 0; }
+a { color: var(--accent); }
+.muted { color: var(--muted); }
+.small { font-size: 14px; }
+.card { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 14px 16px; margin: 10px 0; }
+.card.today { border-color: var(--accent); }
+.row { display: flex; align-items: center; gap: 10px; }
+.row.between { justify-content: space-between; }
+.grow { flex: 1; }
+.btn { appearance: none; border: 1px solid var(--line); background: #222632; color: var(--text); border-radius: 12px;
+  padding: 12px 16px; font: inherit; font-weight: 600; cursor: pointer; min-height: 48px; }
+.btn.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+.btn.block { width: 100%; }
+.btn.ghost { background: transparent; }
+.btn.sm { min-height: 38px; padding: 8px 12px; font-size: 14px; }
+.btn:disabled { opacity: .5; }
+.list { list-style: none; margin: 0; padding: 0; }
+.list li { padding: 10px 0; border-bottom: 1px solid var(--line); }
+.list li:last-child { border-bottom: 0; }
+.pill { display: inline-block; font-size: 12px; padding: 2px 8px; border-radius: 99px; background: #262b36; color: var(--muted); }
+.links a { display: inline-block; margin: 4px 10px 4px 0; }
+input[type=number], select, textarea { background: #10131a; color: var(--text); border: 1px solid var(--line); border-radius: 10px; padding: 10px; font: inherit; }
+input[type=number] { width: 90px; }
+textarea { width: 100%; min-height: 70px; }
+pre.summary { white-space: pre-wrap; background: #10131a; border: 1px solid var(--line); border-radius: 10px; padding: 12px; font: 14px/1.45 ui-monospace, Menlo, Consolas, monospace; }
+
+/* workout screen */
+.stage { position: fixed; inset: 0; background: #000; display: flex; flex-direction: column; }
+.camwrap { position: relative; flex: 1; overflow: hidden; }
+.camwrap video, .camwrap canvas { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+.mirror { transform: scaleX(-1); }
+.hud { position: absolute; left: 0; right: 0; top: 0; padding: max(12px, env(safe-area-inset-top)) 14px 10px;
+  background: linear-gradient(#000c, #0000); }
+.hud .ex { font-size: 20px; font-weight: 700; }
+.hud .set { color: var(--muted); font-size: 14px; }
+.count { position: absolute; right: 14px; top: calc(max(12px, env(safe-area-inset-top)) + 64px); text-align: right; text-shadow: 0 2px 12px #000; }
+.count .big { font-size: 84px; font-weight: 800; line-height: 1; font-variant-numeric: tabular-nums; }
+.count .of { font-size: 22px; color: #ddd; }
+.cue { position: absolute; left: 12px; right: 12px; bottom: 76px; text-align: center; font-size: 20px; font-weight: 700;
+  padding: 10px 12px; border-radius: 12px; background: #000a; min-height: 48px; }
+.cue.warn { color: var(--warn); } .cue.good { color: var(--accent); } .cue.bad { color: var(--bad); }
+.status { position: absolute; left: 12px; top: 84px; font-size: 13px; color: #ccc; background: #0008; padding: 4px 8px; border-radius: 8px; }
+.controls { display: flex; gap: 8px; padding: 10px 12px calc(10px + env(safe-area-inset-bottom)); background: #0b0d11; }
+.controls .btn { flex: 1; }
+.rest { text-align: center; padding-top: 30px; }
+.rest .clock { font-size: 110px; font-weight: 800; font-variant-numeric: tabular-nums; line-height: 1; margin: 10px 0; }
+.manualpad { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; gap: 24px; background: #0b0d11; }
+.manualpad .btn { width: 110px; height: 110px; font-size: 40px; border-radius: 55px; }
+.hint { font-size: 14px; color: var(--muted); }
+.banner { background: #2a2312; border: 1px solid #5a4a1d; color: #f3dca0; border-radius: 12px; padding: 10px 12px; font-size: 14px; margin: 10px 0; }
