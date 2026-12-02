@@ -1,6 +1,6 @@
 import * as E from './engine.js';
 
-const APP_VERSION = '0.3.0';
+const APP_VERSION = '0.3.1';
 const MODELS = {
   lite: 'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task',
   full: 'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_full/float16/1/pose_landmarker_full.task',
@@ -144,8 +144,8 @@ function faultLabel(ex, id) {
 }
 
 // ---------------- Darebee pictures ----------------
-const imgTag = (src, cls = '', alt = 'Darebee exercise picture') => src
-  ? `<img src="${src}" class="${cls}" alt="${esc(alt)}" loading="lazy" referrerpolicy="no-referrer" data-view="${src}" onerror="this.outerHTML='<a class=&quot;imgfail small&quot; href=&quot;${src}&quot; target=&quot;_blank&quot; rel=&quot;noopener&quot;>Picture didn\\'t load, open on Darebee</a>'">`
+const imgTag = (src, cls = '', alt = 'Darebee exercise picture', view = true) => src
+  ? `<img src="${src}" class="${cls}" alt="${esc(alt)}" loading="lazy" referrerpolicy="no-referrer" ${view ? `data-view="${src}"` : ''} onerror="this.outerHTML='<a class=&quot;imgfail small&quot; href=&quot;${src}&quot; target=&quot;_blank&quot; rel=&quot;noopener&quot;>Picture didn\\'t load, open on Darebee</a>'">`
   : '';
 function openViewer(src) {
   const v = document.createElement('div');
@@ -267,6 +267,11 @@ async function runStep() {
   const res = { ex: step.ex, block: step.block, set: step.set, unit: step.unit, reps: 0, partials: 0, fast: 0, faults: {}, repMs: [], holdSec: 0, weight: weights[step.ex] ?? null };
   const manual = ex.mode === 'manual' || session.forceManual?.[step.ex];
   const exImg = E.exerciseImage(step.ex, session.routineId, session.week);
+  const prevStep = session.steps[session.i - 1];
+  const isFirst = !prevStep || prevStep.ex !== step.ex || prevStep.block !== step.block;
+  // "get ready" screen with the picture before each new exercise, and before any set that follows no rest (circuits)
+  const showReady = !!exImg && (isFirst || !prevStep.restSec);
+  const READY_SEC = step.label ? 6 : 10;
 
   app.innerHTML = `
     <div class="stage">
@@ -276,10 +281,17 @@ async function runStep() {
         <div class="hud"><div class="ex">${esc(ex.name)}</div>
           <div class="set">${step.label ? esc(step.label) : `Set ${step.set} of ${step.sets}`} · target ${step.unit === 'sec' ? step.target + ' s' : target ? target + ' reps' : 'max (stop 1–2 before failure)'}${res.weight ? ` · ${res.weight} kg` : ''}</div>
           </div>
-        ${exImg ? `<button class="thumb" data-view="${exImg}" aria-label="Show Darebee picture">${imgTag(exImg)}</button>` : ''}
+        ${exImg ? `<button class="thumb ${session.bigPic ? 'big' : ''}" id="thumb" aria-label="Show or hide Darebee picture">${imgTag(exImg, '', 'Darebee exercise picture', false)}</button>` : ''}
         <div class="status" id="status">${manual ? 'Tap to count' : 'Loading pose model…'}</div>
         <div class="count"><div class="big" id="count">0</div><div class="of">${step.unit === 'sec' ? 'seconds' : target ? '/ ' + target : 'reps'}</div></div>
         <div class="cue" id="cue">${esc(VIEW_HINT[ex.view] || '')}</div>
+        ${showReady ? `<div class="ready" id="ready">
+            <div class="muted small">Get ready</div>
+            <div class="ex">${esc(ex.name)}</div>
+            ${imgTag(exImg, 'readyimg')}
+            <p class="hint">${esc(E.FACE[step.ex] || VIEW_HINT[ex.view] || '')}</p>
+            <button class="btn primary" id="readyGo">Start · <span id="readyN">${READY_SEC}</span></button>
+          </div>` : ''}
         ${manual ? `<div class="manualpad"><button class="btn" id="minus">−</button><div class="count" style="position:static;text-align:center"><div class="big" id="mcount">0</div><div class="of">${target ? '/ ' + target : 'reps'}</div></div><button class="btn primary" id="plus">+</button></div>` : ''}
       </div>
       <div class="controls">
@@ -318,6 +330,15 @@ async function runStep() {
     next(step);
   };
   document.getElementById('done').onclick = finish;
+  const thumb = document.getElementById('thumb');
+  if (thumb) thumb.onclick = () => { session.bigPic = !session.bigPic; thumb.classList.toggle('big', session.bigPic); };
+  let ready = !showReady;
+  if (showReady) {
+    let n = READY_SEC; const $n = document.getElementById('readyN');
+    const begin = () => { if (ready) return; ready = true; clearInterval(rIv); document.getElementById('ready')?.remove(); beep('go'); };
+    const rIv = setInterval(() => { if (finished) { clearInterval(rIv); return; } n--; if ($n) $n.textContent = Math.max(0, n); if (n <= 3 && n > 0) beep('tick'); if (n <= 0) begin(); }, 1000);
+    document.getElementById('readyGo').onclick = begin;
+  }
   document.getElementById('quit').onclick = () => { if (confirm('End this session? Sets done so far will be saved.')) { stopLoop(); endSession(); } };
   document.getElementById('flip').onclick = () => { settings.facing = settings.facing === 'user' ? 'environment' : 'user'; saveSettings(); stopLoop(); runStep(); };
   const mb = document.getElementById('manualBtn');
@@ -363,6 +384,7 @@ async function runStep() {
       const norm = result?.landmarks?.[0];
       const world = result?.worldLandmarks?.[0];
       drawSkeleton(canvas, video, norm, '#4fd1a5');
+      if (!ready) { requestAnimationFrame(tick); return; }
       if (norm && world) {
         lastSeen = t;
         if (!seenOnce) { seenOnce = true; speak('I can see you. Start when ready.', { level: 2 }); }
