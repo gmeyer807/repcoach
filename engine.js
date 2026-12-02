@@ -582,3 +582,35 @@ export const FACE = {
   negative: 'Face the phone, with the bar and your whole body in view.',
   plank: 'Get into a plank side-on to the phone.',
 };
+
+// ---------- Darebee images (loaded from darebee.com at runtime, not stored in this repo) ----------
+const IMG = 'https://darebee.com/images/';
+const dayImg = (n) => `${IMG}programs/PPLE/days/day${String(n).padStart(2, '0')}.jpg`;
+const NEG = `${IMG}challenges/negative-pullup-challenge.jpg`;
+export const ROUTINE_DAYS = { push: [1, 5], pull: [2, 6], legs: [3, 7, 4] };
+const CARDS = {
+  pumpA: { img: `${IMG}workouts/upperbody-works-plus-workout.jpg`, ex: ['curl', 'lateral_raise', 'row', 'shoulder_press'] },
+  pumpB: { img: `${IMG}workouts/power-pump-workout.jpg`, ex: ['curl', 'upright_row', 'lateral_raise', 'shoulder_press', 'rear_delt'] },
+};
+// Push, Pull, Legs: Express day (week 1) that shows each exercise; the program repeats every 7 days.
+const EX_DAY = { chest_press: 1, tri_ext: 1, shoulder_press: 5, lateral_raise: 5, row: 2, curl: 2, db_deadlift: 6, rear_delt: 6,
+  goblet_squat: 3, reverse_lunge: 3, glute_bridge: 7, forward_bend: 7, shoulder_taps: 4, up_down_plank: 4 };
+const EX_OTHER = { push_up: `${IMG}library/push-ups.jpg`, side_bridge: `${IMG}library/side-bridges.jpg`, stabilizer: `${IMG}workouts/stabilizer-workout.jpg`,
+  dead_hang: NEG, scap_pull: NEG, band_pullup: NEG, pullup: NEG, negative: NEG };
+export const STRETCH_IMAGES = {
+  run: [`${IMG}workouts/hamstring-stretch-workout.jpg`, `${IMG}workouts/hip-flexors-workout.jpg`],
+  stretch: [`${IMG}workouts/full-stretch-workout.jpg`, `${IMG}workouts/hip-opener-workout.jpg`],
+};
+/** Day cards (or workout card) for a routine in a given week of the 4-week cycle. */
+export function routineImages(routineId, week = 1) {
+  if (ROUTINE_DAYS[routineId]) return ROUTINE_DAYS[routineId].map((d) => dayImg(d + 7 * (week - 1)));
+  if (CARDS[routineId]) return [CARDS[routineId].img];
+  return STRETCH_IMAGES[routineId] || [];
+}
+/** Best Darebee picture for one exercise within a routine and week. */
+export function exerciseImage(exId, routineId, week = 1) {
+  if (CARDS[routineId] && CARDS[routineId].ex.includes(exId)) return CARDS[routineId].img;
+  if (EX_OTHER[exId]) return EX_OTHER[exId];
+  if (EX_DAY[exId]) return dayImg(EX_DAY[exId] + 7 * ((ROUTINE_DAYS[routineId] ? week : 1) - 1));
+  return null;
+}

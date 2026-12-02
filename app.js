@@ -1,6 +1,6 @@
 import * as E from './engine.js';
 
-const APP_VERSION = '0.2.0';
+const APP_VERSION = '0.3.0';
 const MODELS = {
   lite: 'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task',
   full: 'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_full/float16/1/pose_landmarker_full.task',
@@ -143,6 +143,22 @@ function faultLabel(ex, id) {
   return { chin: 'chin height', slow: 'lowering speed' }[id] || id;
 }
 
+// ---------------- Darebee pictures ----------------
+const imgTag = (src, cls = '', alt = 'Darebee exercise picture') => src
+  ? `<img src="${src}" class="${cls}" alt="${esc(alt)}" loading="lazy" referrerpolicy="no-referrer" data-view="${src}" onerror="this.outerHTML='<a class=&quot;imgfail small&quot; href=&quot;${src}&quot; target=&quot;_blank&quot; rel=&quot;noopener&quot;>Picture didn\\'t load, open on Darebee</a>'">`
+  : '';
+function openViewer(src) {
+  const v = document.createElement('div');
+  v.className = 'viewer';
+  v.innerHTML = `<button class="btn sm close">Close</button><img src="${src}" alt="Darebee picture" referrerpolicy="no-referrer">`;
+  v.querySelector('.close').onclick = () => v.remove();
+  document.body.appendChild(v);
+}
+document.addEventListener('click', (e) => {
+  const el = e.target.closest('[data-view]');
+  if (el) { e.preventDefault(); openViewer(el.dataset.view); }
+});
+
 // ---------------- views ----------------
 let session = null; // active workout
 let loopId = 0;
@@ -162,11 +178,13 @@ function home() {
     if (today === 'run') {
       return `<div class="card today"><div class="pill">Today</div><h1>Run + stretch</h1>
         <ul class="list small">${RUN_PLAN.map(([w, t]) => `<li><b>${w}</b><br>${esc(t)}</li>`).join('')}</ul>
+        <div class="strip">${E.STRETCH_IMAGES.run.map((u) => imgTag(u)).join('')}</div>
         <p class="small muted">Carry your phone for pace. Stretch after: <a href="https://darebee.com/workouts/hamstring-stretch-workout.html" target="_blank" rel="noopener">Hamstring Stretch</a> · <a href="https://darebee.com/workouts/hip-flexors-workout.html" target="_blank" rel="noopener">Hip Flexors</a></p></div>`;
     }
     if (today === 'stretch') {
       return `<div class="card today"><div class="pill">Today</div><h1>Stretch (10–15 min)</h1>
         <p class="links"><a href="https://www.darebee.com/workouts/full-stretch-workout.html" target="_blank" rel="noopener">Full Stretch</a><a href="https://darebee.com/workouts/hip-opener-workout.html" target="_blank" rel="noopener">Hip Opener</a></p>
+        <div class="strip">${E.STRETCH_IMAGES.stretch.map((u) => imgTag(u)).join('')}</div>
         <p class="small muted">Hold each stretch 30–60 s, strong but not painful.</p></div>`;
     }
     return `<div class="card today"><div class="pill">Today</div><h1>Rest day</h1><p class="muted">Eat well, sleep well. Optional easy run or walk.</p></div>`;
@@ -209,6 +227,8 @@ function overview(routineId) {
     <h1>${esc(r.name)}</h1>
     <p class="muted small">Week ${wk.cycle} Darebee pages (pictures + this week's sets):</p>
     <p class="links">${r.days(wk.cycle).map((u, i) => `<a href="${u}" target="_blank" rel="noopener">${r.days(wk.cycle).length > 1 ? 'Day ' + (u.split('start=')[1] || i + 1) : 'Workout card'}</a>`).join('')}</p>
+    <div class="strip">${E.routineImages(routineId, wk.cycle).map((u) => imgTag(u)).join('')}</div>
+    <p class="hint">Tap a picture to see it full screen.</p>
     ${r.pullups ? `<p class="small muted">Pull-up stage ${settings.pullupStage} (change in Settings).</p>` : ''}
     <div class="card"><ul class="list">
       ${groups.map((g) => g.circuit
@@ -246,6 +266,7 @@ async function runStep() {
   const target = step.target * mult;
   const res = { ex: step.ex, block: step.block, set: step.set, unit: step.unit, reps: 0, partials: 0, fast: 0, faults: {}, repMs: [], holdSec: 0, weight: weights[step.ex] ?? null };
   const manual = ex.mode === 'manual' || session.forceManual?.[step.ex];
+  const exImg = E.exerciseImage(step.ex, session.routineId, session.week);
 
   app.innerHTML = `
     <div class="stage">
@@ -254,7 +275,8 @@ async function runStep() {
         <canvas class="${settings.facing === 'user' ? 'mirror' : ''}"></canvas>
         <div class="hud"><div class="ex">${esc(ex.name)}</div>
           <div class="set">${step.label ? esc(step.label) : `Set ${step.set} of ${step.sets}`} · target ${step.unit === 'sec' ? step.target + ' s' : target ? target + ' reps' : 'max (stop 1–2 before failure)'}${res.weight ? ` · ${res.weight} kg` : ''}</div>
-          ${ex.link ? `<a class="small" href="${ex.link}" target="_blank" rel="noopener">Darebee pictures</a>` : ''}</div>
+          </div>
+        ${exImg ? `<button class="thumb" data-view="${exImg}" aria-label="Show Darebee picture">${imgTag(exImg)}</button>` : ''}
         <div class="status" id="status">${manual ? 'Tap to count' : 'Loading pose model…'}</div>
         <div class="count"><div class="big" id="count">0</div><div class="of">${step.unit === 'sec' ? 'seconds' : target ? '/ ' + target : 'reps'}</div></div>
         <div class="cue" id="cue">${esc(VIEW_HINT[ex.view] || '')}</div>
@@ -418,7 +440,7 @@ function rest(sec, nxt) {
       <p>Next: <b>${esc(ex.name)}</b> · ${nxt.label ? esc(nxt.label) : `set ${nxt.set} of ${nxt.sets}`}</p>
       ${ex.mode !== 'hold' && ex.mode !== 'manual' ? `<p><label class="muted">Weight (kg) <input type="number" inputmode="decimal" step="0.5" min="0" id="w" value="${weights[nxt.ex] ?? ''}" placeholder="–"></label></p>` : ''}
       <p class="hint">${esc(E.FACE[nxt.ex] || VIEW_HINT[ex.view] || '')}</p>
-      ${ex.link ? `<p><a href="${ex.link}" target="_blank" rel="noopener">Darebee pictures</a></p>` : ''}
+      ${(() => { const u = E.exerciseImage(nxt.ex, session.routineId, session.week); return u ? `<p>${imgTag(u, 'restimg')}</p>` : ''; })()}
       <div class="row" style="justify-content:center;margin-top:18px">
         <button class="btn" id="plus30">+30 s</button>
         <button class="btn primary" id="skip">Start now</button>

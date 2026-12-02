@@ -59,3 +59,14 @@ pre.summary { white-space: pre-wrap; background: #10131a; border: 1px solid var(
 .manualpad .btn { width: 110px; height: 110px; font-size: 40px; border-radius: 55px; }
 .hint { font-size: 14px; color: var(--muted); }
 .banner { background: #2a2312; border: 1px solid #5a4a1d; color: #f3dca0; border-radius: 12px; padding: 10px 12px; font-size: 14px; margin: 10px 0; }
+
+/* Darebee pictures */
+.strip { display: flex; gap: 10px; overflow-x: auto; padding: 4px 0 8px; scroll-snap-type: x mandatory; }
+.strip img { height: 220px; width: auto; border-radius: 10px; background: #fff; scroll-snap-align: start; cursor: zoom-in; }
+.thumb { z-index: 5; position: absolute; left: 12px; bottom: 136px; width: 84px; height: 84px; border-radius: 12px; overflow: hidden; border: 2px solid #fff8; background: #fff; padding: 0; }
+.thumb img { width: 100%; height: 100%; object-fit: cover; object-position: top; }
+.restimg { max-width: 100%; max-height: 42vh; border-radius: 12px; background: #fff; cursor: zoom-in; }
+.viewer { position: fixed; inset: 0; z-index: 50; background: #000; overflow: auto; display: flex; align-items: flex-start; justify-content: center; }
+.viewer img { width: 100%; height: auto; background: #fff; }
+.viewer .close { position: fixed; top: max(10px, env(safe-area-inset-top)); right: 10px; z-index: 51; }
+.imgfail { display: inline-block; padding: 10px; border: 1px dashed var(--line); border-radius: 10px; }

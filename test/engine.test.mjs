@@ -1,6 +1,6 @@
 // Run: node test/engine.test.mjs
 import assert from 'node:assert/strict';
-import { RepCounter, HoldTimer, FormMonitor, Pose, EXERCISES, M, LM, angle3, buildSteps, ROUTINES, planWeek, todaysRoutine, sessionSummary } from '../engine.js';
+import { routineImages, exerciseImage, RepCounter, HoldTimer, FormMonitor, Pose, EXERCISES, M, LM, angle3, buildSteps, ROUTINES, planWeek, todaysRoutine, sessionSummary } from '../engine.js';
 
 let passed = 0;
 const test = (name, fn) => { try { fn(); passed++; console.log('ok  ', name); } catch (e) { console.error('FAIL', name, '\n', e); process.exitCode = 1; } };
@@ -211,6 +211,16 @@ test('plan calendar matches Google Calendar setup', () => {
   assert.equal(todaysRoutine(new Date(2026, 11, 8)), 'run');
   assert.equal(ROUTINES.push.days(2)[0], 'https://darebee.com/programs/push-pull-legs-express.html?start=8');
   assert.equal(ROUTINES.legs.days(4)[2], 'https://darebee.com/programs/push-pull-legs-express.html?start=25');
+});
+
+test('Darebee image addresses follow the verified patterns', () => {
+  assert.deepEqual(routineImages('push', 1), ['https://darebee.com/images/programs/PPLE/days/day01.jpg', 'https://darebee.com/images/programs/PPLE/days/day05.jpg']);
+  assert.equal(routineImages('legs', 4)[2], 'https://darebee.com/images/programs/PPLE/days/day25.jpg');
+  assert.equal(exerciseImage('row', 'pull', 2), 'https://darebee.com/images/programs/PPLE/days/day09.jpg');
+  assert.equal(exerciseImage('row', 'pumpA', 3), 'https://darebee.com/images/workouts/upperbody-works-plus-workout.jpg');
+  assert.equal(exerciseImage('row', 'pumpB', 3), 'https://darebee.com/images/programs/PPLE/days/day02.jpg');
+  assert.equal(exerciseImage('push_up', 'push', 1), 'https://darebee.com/images/library/push-ups.jpg');
+  for (const id of Object.keys(ROUTINES)) for (const st of buildSteps(id, { pullupStage: 2 })) assert.ok(exerciseImage(st.ex, id, 2), `${id}/${st.ex}`);
 });
 
 test('session summary text', () => {
