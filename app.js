@@ -1,6 +1,6 @@
 import * as E from './engine.js';
 
-const APP_VERSION = '0.4.0';
+const APP_VERSION = '0.4.1';
 const MODELS = {
   lite: 'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task',
   full: 'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_full/float16/1/pose_landmarker_full.task',
@@ -241,13 +241,13 @@ function home() {
       return `<div class="card today"><div class="pill">Today</div><h1>Run + stretch</h1>
         <ul class="list small">${RUN_PLAN.map(([w, t]) => `<li><b>${w}</b><br>${esc(t)}</li>`).join('')}</ul>
         <div class="strip">${E.STRETCH_IMAGES.run.map((u) => imgTag(u)).join('')}</div>
-        <p class="small muted">Carry your phone for pace. Stretch after: <a href="https://darebee.com/workouts/hamstring-stretch-workout.html" target="_blank" rel="noopener">Hamstring Stretch</a> · <a href="https://darebee.com/workouts/hip-flexors-workout.html" target="_blank" rel="noopener">Hip Flexors</a></p></div>`;
+        <p class="small muted">Carry your phone for pace. After: lying hamstring stretch with a strap or towel, 3 × 30 s each leg (push your heel into the strap for 5 s, relax, go a bit further). Then: <a href="https://darebee.com/workouts/hamstring-stretch-workout.html" target="_blank" rel="noopener">Hamstring Stretch</a> · <a href="https://darebee.com/workouts/hip-flexors-workout.html" target="_blank" rel="noopener">Hip Flexors</a></p></div>`;
     }
     if (today === 'stretch') {
       return `<div class="card today"><div class="pill">Today</div><h1>Stretch (10–15 min)</h1>
         <p class="links"><a href="https://www.darebee.com/workouts/full-stretch-workout.html" target="_blank" rel="noopener">Full Stretch</a><a href="https://darebee.com/workouts/hip-opener-workout.html" target="_blank" rel="noopener">Hip Opener</a></p>
         <div class="strip">${E.STRETCH_IMAGES.stretch.map((u) => imgTag(u)).join('')}</div>
-        <p class="small muted">Hold each stretch 30–60 s, strong but not painful.</p></div>`;
+        <p class="small muted">Hold each stretch 30–60 s, strong but not painful. For hamstrings, use the lying strap stretch instead of a standing toe-touch so your back stays flat.</p></div>`;
     }
     return `<div class="card today"><div class="pill">Today</div><h1>Rest day</h1><p class="muted">Eat well, sleep well. Optional easy run or walk.</p></div>`;
   };
@@ -342,7 +342,7 @@ async function runStep() {
         <video playsinline muted class="${settings.facing === 'user' ? 'mirror' : ''}"></video>
         <canvas class="${settings.facing === 'user' ? 'mirror' : ''}"></canvas>
         <div class="hud"><div class="ex">${esc(ex.name)}</div>
-          <div class="set">${step.label ? esc(step.label) : `Set ${step.set} of ${step.sets}`} · target ${step.unit === 'sec' ? step.target + ' s' : target ? target + ' reps' : 'max (stop 1–2 before failure)'}${res.weight ? ` · ${res.weight} kg` : ''}</div>
+          <div class="set">${step.label ? esc(step.label) : `Set ${step.set} of ${step.sets}`} · target ${step.unit === 'sec' ? step.target + ' s' : target ? target + ' reps' : E.maxText(step)}${res.weight ? ` · ${res.weight} kg` : ''}</div>
           </div>
         ${exImg ? `<button class="thumb ${session.bigPic ? 'big' : ''}" id="thumb" aria-label="Show or hide Darebee picture">${imgTag(exImg, '', 'Darebee exercise picture', false)}</button>` : ''}
         <div class="status" id="status">${manual ? 'Tap to count' : 'Loading pose model…'}</div>
@@ -369,7 +369,7 @@ async function runStep() {
   const $cue = document.getElementById('cue');
   const $status = document.getElementById('status');
   const setCue = (text, cls = '') => { $cue.textContent = text; $cue.className = 'cue ' + cls; };
-  const amount = step.unit === 'sec' ? `${step.target} seconds` : target ? `${target} reps` : 'as many as you can, stop one or two before failure';
+  const amount = step.unit === 'sec' ? `${step.target} seconds` : target ? `${target} reps` : E.maxText(step, true);
   const prev = session.steps[session.i - 1];
   const firstOfExercise = !prev || prev.ex !== step.ex || prev.block !== step.block;
   const faceText = E.FACE[step.ex] ? `${E.FACE[step.ex]} About 2 and a half to 3 metres away, whole body in the frame.` : '';

@@ -23,7 +23,7 @@ await page.waitForSelector('text=RepCoach');
 await page.screenshot({ path: '/tmp/rc-home.png', fullPage: true });
 
 // overview of Push
-await page.click('text=Push');
+await page.click('[data-go="overview:push"] >> nth=-1');
 await page.waitForSelector('#go');
 await page.screenshot({ path: '/tmp/rc-overview.png', fullPage: true });
 await page.click('#go');
@@ -53,7 +53,7 @@ await page.click('text=← Home');
 await page.click('text=Settings');
 await page.waitForSelector('#stage');
 await page.click('text=← Home');
-await page.click('text=Pull');
+await page.click('[data-go="overview:pull"] >> nth=-1');
 await page.waitForSelector('#go');
 
 const swOk = 'blocked in test';

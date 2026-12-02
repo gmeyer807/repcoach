@@ -429,7 +429,7 @@ export const PULLUP_STAGES = {
 export const ROUTINES = {
   push: {
     name: 'Push', day: 1, days: (w) => [1 + 7 * (w - 1), 5 + 7 * (w - 1)].map((d) => PPL + d),
-    blocks: [['chest_press', 3, 10], ['tri_ext', 3, 10], ['shoulder_press', 3, 10], ['lateral_raise', 3, 12], ['push_up', 3, 0], ['lateral_raise', 2, 15]],
+    blocks: [['chest_press', 3, 10], ['tri_ext', 3, 10], ['shoulder_press', 3, 10], ['lateral_raise', 3, 12], ['push_up', 3, 0], ['lateral_raise', 2, 15], ['negative', 1, 3]],
   },
   pull: {
     name: 'Pull', day: 3, pullups: true, days: (w) => [2 + 7 * (w - 1), 6 + 7 * (w - 1)].map((d) => PPL + d),
@@ -468,6 +468,13 @@ export function todaysRoutine(date = new Date()) {
 }
 
 /** Expand a routine into a flat list of steps (one step = one set). */
+/** Plan rule: stop most sets 0–3 reps short of failure; take the last set of a max-reps exercise to technical failure. */
+export function maxText(step, spoken = false) {
+  const last = step.set === step.sets;
+  if (spoken) return last ? 'as many as you can, last set, go until your form breaks' : 'as many as you can, stop one or two before failure';
+  return last ? 'max (last set: to technical failure)' : 'max (stop 1–2 before failure)';
+}
+
 export function buildSteps(routineId, { pullupStage = 1, restSec = 60, setsOverride = {} } = {}) {
   const r = ROUTINES[routineId];
   const steps = [];
