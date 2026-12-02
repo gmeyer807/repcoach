@@ -1,6 +1,6 @@
 import * as E from './engine.js';
 
-const APP_VERSION = '0.3.1';
+const APP_VERSION = '0.4.0';
 const MODELS = {
   lite: 'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task',
   full: 'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_full/float16/1/pose_landmarker_full.task',
@@ -38,16 +38,77 @@ const fmtDate = (d) => new Date(d).toLocaleDateString('en-ZA', { weekday: 'long'
 
 const TALK = { quiet: 0, normal: 1, chatty: 2 };
 /** level 0 = always (counts, form cues), 1 = normal coaching, 2 = chatty extras */
-function speak(text, { interrupt = false, level = 0 } = {}) {
-  if (!settings.voice || !('speechSynthesis' in window) || !text) return;
-  if (level > (TALK[settings.talk] ?? 2)) return;
-  if (interrupt) speechSynthesis.cancel();
-  const u = new SpeechSynthesisUtterance(text);
-  u.rate = 1.05; u.lang = 'en-GB';
-  speechSynthesis.speak(u);
+// Pick the most natural English voice on the phone (or the one chosen in Settings).
+let voice = null;
+function englishVoices() { return ('speechSynthesis' in window ? speechSynthesis.getVoices() : []).filter((v) => /^en([-_]|$)/i.test(v.lang)); }
+function pickVoice() {
+  const vs = englishVoices();
+  if (settings.voiceName) { voice = vs.find((v) => v.name === settings.voiceName) || null; if (voice) return; }
+  const score = (v) => (/natural|neural|enhanced|premium|wavenet/i.test(v.name) ? 4 : 0) + (/google/i.test(v.name) ? 2 : 0)
+    + (/en[-_](GB|ZA|AU|IE)/i.test(v.lang) ? 1 : 0) + (v.localService ? 0 : 1);
+  voice = vs.sort((a, b) => score(b) - score(a))[0] || null;
 }
+if ('speechSynthesis' in window) { pickVoice(); speechSynthesis.onvoiceschanged = pickVoice; }
+
+/**
+ * The coach decides what is worth saying. Kinds:
+ *  count   – rep numbers, always said, cut off whatever is playing
+ *  cue     – form corrections, short, never more than twice per set each
+ *  coach   – set intros, set done, rest (Normal and Chatty)
+ *  chatter – tips and praise (Chatty only), dropped if anything else is talking
+ * Nothing is said twice within its gap, and a sentence is never queued behind another.
+ */
+const coach = {
+  last: {}, perSet: {}, said: new Set(),
+  newSet() { this.perSet = {}; },
+  say(text, { kind = 'coach', key = text, gap = 45000, maxPerSet = 99 } = {}) {
+    if (!text || !settings.voice || !('speechSynthesis' in window)) return false;
+    const lvl = { count: 0, cue: 0, coach: 1, chatter: 2 }[kind];
+    if (lvl > (TALK[settings.talk] ?? 2)) return false;
+    const now = performance.now();
+    if (kind !== 'count') {
+      if (now - (this.last[key] ?? -1e9) < gap) return false;
+      if ((this.perSet[key] || 0) >= maxPerSet) return false;
+      if (speechSynthesis.speaking && kind === 'chatter') return false;
+      if (speechSynthesis.speaking && kind === 'coach' && this.lastKind === 'coach') {
+        // wait for the current line to finish instead of talking over it; only the newest waiting line is kept
+        clearTimeout(this.waitT);
+        const started = now;
+        const retry = () => {
+          if (!speechSynthesis.speaking) { this.say(text, { kind, key, gap, maxPerSet }); return; }
+          if (performance.now() - started < 5000) this.waitT = setTimeout(retry, 250);
+        };
+        this.waitT = setTimeout(retry, 250);
+        return false;
+      }
+    }
+    this.last[key] = now; this.perSet[key] = (this.perSet[key] || 0) + 1; this.lastKind = kind;
+    if (speechSynthesis.speaking || speechSynthesis.pending) speechSynthesis.cancel();
+    const u = new SpeechSynthesisUtterance(text);
+    if (voice) { u.voice = voice; u.lang = voice.lang; } else u.lang = 'en-GB';
+    u.rate = 1.0; u.pitch = 1.0;
+    speechSynthesis.speak(u);
+    return true;
+  },
+  /** Pick a line from a pool, avoiding the ones used most recently. */
+  vary(pool, key) {
+    this.recent ??= {};
+    const used = this.recent[key] || [];
+    const fresh = pool.filter((x) => !used.includes(x));
+    const line = pick(fresh.length ? fresh : pool);
+    this.recent[key] = [...used, line].slice(-Math.max(1, pool.length - 1));
+    return line;
+  },
+};
 const pick = (arr) => arr[Math.floor(Math.random() * arr.length)];
-const PRAISE = ['Good', 'Nice', 'Solid', 'Great control', 'Good rep', 'Strong'];
+const PRAISE = ['Nice.', 'Good.', 'Looking strong.', "That's it.", 'Good control.', 'Smooth.'];
+const NUM = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve', 'thirteen', 'fourteen', 'fifteen', 'sixteen', 'seventeen', 'eighteen', 'nineteen', 'twenty'];
+const num = (n) => NUM[n] || String(n);
+// short spoken names
+const SAY = { chest_press: 'Chest press', tri_ext: 'Triceps extensions', db_deadlift: 'Deadlifts', rear_delt: 'Rear delt raises', goblet_squat: 'Goblet squats',
+  reverse_lunge: 'Reverse lunges', glute_bridge: 'Bridges', forward_bend: 'Forward bends', up_down_plank: 'Up-down planks', band_pullup: 'Band pull-ups',
+  pullup: 'Pull-ups', negative: 'Negatives', stabilizer: 'Stabilizer holds' };
+const spoken = (id) => SAY[id] || exName(id);
 let actx = null;
 function unlockAudio() {
   try { actx = actx || new (window.AudioContext || window.webkitAudioContext)(); if (actx.state === 'suspended') actx.resume(); } catch { /* no audio */ }
@@ -128,14 +189,15 @@ function drawSkeleton(canvas, video, lms, color) {
 
 function repLine(n, target, clean, cleanStreak) {
   let extra = '';
-  if (target) {
+  const talk = TALK[settings.talk] ?? 2;
+  if (target && talk >= 1) {
     const left = target - n;
-    if (left === 1) extra = 'Last one';
-    else if (left === 2) extra = 'Two more';
-    else if (target >= 8 && n === Math.ceil(target / 2)) extra = 'Halfway';
+    if (left === 1) extra = 'last one';
+    else if (left === 2 && target >= 6) extra = 'two more';
   }
-  if (!extra && clean && cleanStreak > 0 && cleanStreak % 3 === 0 && (TALK[settings.talk] ?? 2) >= 2) extra = pick(PRAISE);
-  return extra && (TALK[settings.talk] ?? 2) >= 1 ? `${n}. ${extra}` : String(n);
+  // occasional praise after a run of clean reps, never two in a row
+  if (!extra && clean && talk >= 2 && cleanStreak >= 4 && cleanStreak % 4 === 0 && Math.random() < 0.6) extra = coach.vary(PRAISE, 'praise').toLowerCase().replace('.', '');
+  return extra ? `${num(n)}, ${extra}.` : num(n);
 }
 function faultLabel(ex, id) {
   const c = (ex.checks || []).find((x) => x.id === id);
@@ -253,7 +315,8 @@ function startSession({ routineId, practice }) {
     week: E.planWeek().cycle, date: new Date().toISOString(), steps, i: 0, results: [],
   };
   keepAwake(true); unlockAudio();
-  speak(practice ? `Practice ${sayName(exName(practice))}` : `Let's go. ${sayName(session.routineName)}. ${steps.length} sets today.`, { interrupt: true, level: 1 });
+  coach.said.clear();
+  coach.say(practice ? `${spoken(practice)}. Let's see your form.` : coach.vary([`${sayName(E.ROUTINES[routineId].name)} day. Let's get to work.`, `Alright, ${sayName(E.ROUTINES[routineId].name).toLowerCase()} today. Let's go.`, `${sayName(E.ROUTINES[routineId].name)}. Ready when you are.`], 'start'), { kind: 'coach' });
   runStep();
 }
 
@@ -311,9 +374,20 @@ async function runStep() {
   const firstOfExercise = !prev || prev.ex !== step.ex || prev.block !== step.block;
   const faceText = E.FACE[step.ex] ? `${E.FACE[step.ex]} About 2 and a half to 3 metres away, whole body in the frame.` : '';
   if (!manual && faceText && (firstOfExercise || step.label)) { setCue(E.FACE[step.ex], ''); }
-  if (!manual && faceText && firstOfExercise) speak(faceText, { interrupt: true });
-  speak(`${step.label ? step.label : `Set ${step.set} of ${step.sets}`}. ${sayName(ex.name)}. ${amount}${res.weight ? `, ${res.weight} kilos` : ''}.`, { level: 1 });
-  if (E.TIPS[step.ex] && (step.set === 1 || Math.random() < 0.5)) speak(pick(E.TIPS[step.ex]), { level: 2 });
+  coach.newSet();
+  const amountSaid = step.unit === 'sec' ? `${num(step.target)} seconds` : target ? `${num(target)} reps` : 'as many as you can';
+  let intro;
+  if (step.label) intro = firstOfExercise && step.set === 1 ? `${spoken(step.ex)}, ${num(target)}.` : `${spoken(step.ex)}.`;
+  else if (firstOfExercise) intro = `${spoken(step.ex)}. ${amountSaid[0].toUpperCase() + amountSaid.slice(1)}.`;
+  else if (step.set === step.sets) intro = coach.vary(['Last set.', 'Final set, make it count.', 'Last set of these.'], 'lastset');
+  else intro = coach.vary([`Set ${num(step.set)}.`, `Set ${num(step.set)}, same again.`], 'setn');
+  coach.say(intro, { kind: 'coach', key: `intro${session.i}`, gap: 0 });
+  // one tip per exercise per session, only on its first set, and not every time
+  const tipKey = `tip:${step.ex}`;
+  if (firstOfExercise && E.TIPS[step.ex] && !coach.said.has(tipKey) && Math.random() < 0.7) {
+    coach.said.add(tipKey);
+    setTimeout(() => coach.say(pick(E.TIPS[step.ex]), { kind: 'chatter', key: tipKey }), session.i === 0 ? 7000 : 4000);
+  }
 
   let finished = false;
   const finish = () => {
@@ -323,7 +397,15 @@ async function runStep() {
     const top = Object.entries(res.faults).sort((a, b) => b[1] - a[1])[0];
     const what = step.unit === 'sec' ? `${Math.round(res.holdSec)} seconds` : `${res.reps} reps`;
     beep('done');
-    speak(`Set done. ${what}${nFaults && top ? `. Next time, watch the ${faultLabel(ex, top[0])}` : (res.reps || res.holdSec) && !manual ? ', clean set' : ''}.`, { level: 1 });
+    const isLast = session.i === session.steps.length - 1;
+    if (!isLast) {
+      let line;
+      if (top && top[1] >= 2) line = `${coach.vary(['Good set.', 'Done.', 'Okay.'], 'done')} Watch the ${faultLabel(ex, top[0])} next set.`;
+      else if (res.partials >= 2) line = `${coach.vary(['Good set.', 'Done.'], 'done')} Try to get the full range next time.`;
+      else if (res.reps || res.holdSec) line = coach.vary(['Nice set.', 'Good work.', "That's the set.", 'Well done.', 'Solid set.'], 'doneclean');
+      coach.say(line, { kind: 'coach', key: `done${session.i}`, gap: 0 });
+    }
+    void what; void nFaults;
     res.avgRepSec = res.repMs.length ? +(res.repMs.reduce((a, b) => a + b, 0) / res.repMs.length / 1000).toFixed(1) : null;
     delete res.repMs;
     session.results.push(res);
@@ -346,7 +428,7 @@ async function runStep() {
 
   if (manual) {
     const $m = document.getElementById('mcount');
-    const upd = (d) => { res.reps = Math.max(0, res.reps + d); $m.textContent = res.reps; if (d > 0) { beep('rep'); speak(repLine(res.reps, target, false, 0), { interrupt: true }); } if (target && res.reps >= target) setTimeout(finish, 800); };
+    const upd = (d) => { res.reps = Math.max(0, res.reps + d); $m.textContent = res.reps; if (d > 0) { beep('rep'); coach.say(repLine(res.reps, target, false, 0), { kind: 'count' }); } if (target && res.reps >= target) setTimeout(finish, 800); };
     document.getElementById('plus').onclick = () => upd(1);
     document.getElementById('minus').onclick = () => upd(-1);
     return;
@@ -370,7 +452,7 @@ async function runStep() {
   const hold = ex.mode === 'hold' ? new E.HoldTimer() : null;
   const monitor = new E.FormMonitor(ex.checks || []);
   let lastFastCue = -1e9; let lastPartialCue = -1e9; let chinMax = -1; let lastSeen = performance.now(); let lastSpokenSec = 0;
-  let seenOnce = false; let lastVisCue = -1e9; let sideMissingSince = null; let cleanStreak = 0;
+  let seenOnce = false; let lastVisCue = -1e9; let sideMissingSince = null; let cleanStreak = 0; let struggled = false; let visTries = 0;
   const myLoop = ++loopId;
   $status.textContent = 'Tracking';
   setCue(E.FACE[step.ex] || VIEW_HINT[ex.view] || 'Get into position', '');
@@ -384,19 +466,25 @@ async function runStep() {
       const norm = result?.landmarks?.[0];
       const world = result?.worldLandmarks?.[0];
       drawSkeleton(canvas, video, norm, '#4fd1a5');
-      if (!ready) { requestAnimationFrame(tick); return; }
+      if (!ready) { lastSeen = t; sideMissingSince = null; requestAnimationFrame(tick); return; }
       if (norm && world) {
         lastSeen = t;
-        if (!seenOnce) { seenOnce = true; speak('I can see you. Start when ready.', { level: 2 }); }
+        if (!seenOnce) seenOnce = true;
+        if (struggled) { struggled = false; coach.say(coach.vary(['That\'s better.', 'Got you now.', 'Perfect, I can see you.'], 'better'), { kind: 'coach', key: 'better', gap: 20000 }); }
         const pose = new E.Pose(world, norm);
         if (counter) {
           const v = ex.metric(pose);
           $status.textContent = v == null ? 'Turn so the camera sees your working side' : `Tracking · ${Math.round(v)}`;
-          if (v == null) { sideMissingSince ??= t; if (t - sideMissingSince > 3000 && t - lastVisCue > 10000) { lastVisCue = t; speak(`I can't see you clearly. ${faceText || 'Whole body in the frame.'}`, { level: 1 }); } }
-          else sideMissingSince = null;
+          if (v == null) {
+            sideMissingSince ??= t;
+            if (t - sideMissingSince > 7000 && t - lastVisCue > 25000) {
+              lastVisCue = t; struggled = true;
+              coach.say(visTries++ === 0 ? `I can't quite see your ${ex.view === 'front' ? 'arms' : 'side'}. ${E.FACE[step.ex] || ''}` : 'Still struggling to see you. Try moving the phone a bit further back.', { kind: 'coach', key: 'vis', gap: 20000 });
+            }
+          } else sideMissingSince = null;
           const active = counter.state === 'out';
           const cue = monitor.update(pose, t, active);
-          if (cue) { setCue(cue, 'warn'); speak(cue); }
+          if (cue) { setCue(cue.cue, 'warn'); coach.say(cue.say || cue.cue, { kind: 'cue', key: 'cue:' + cue.id, gap: 9000, maxPerSet: 2 }); }
           if (ex.chinCheck && active) { const n = E.M.noseOverWrists(pose); if (n != null) chinMax = Math.max(chinMax, n); }
           const ev = counter.update(v, t);
           if (ev?.type === 'rep') {
@@ -409,15 +497,16 @@ async function runStep() {
             chinMax = -1;
             cleanStreak = faults.length || ev.tooFast ? 0 : cleanStreak + 1;
             beep('rep');
-            speak(repLine(res.reps, target, !faults.length && !ev.tooFast, cleanStreak), { interrupt: true });
-            if (ev.tooFast) { res.fast++; if (t - lastFastCue > 6000) { lastFastCue = t; setCue(ex.fastCue || 'Slow down', 'warn'); speak(ex.fastCue || 'Slow down'); } }
-            else if (faults.includes('chin')) { setCue('Get your chin over the bar', 'warn'); speak('Chin over the bar'); }
-            else if (faults.includes('slow')) { setCue('Slower: 3 to 5 seconds down', 'warn'); speak('Slower, three to five seconds'); }
+            coach.say(repLine(res.reps, target, !faults.length && !ev.tooFast, cleanStreak), { kind: 'count' });
+            const after = (text, key) => setTimeout(() => coach.say(text, { kind: 'cue', key, gap: 9000, maxPerSet: 2 }), 700);
+            if (ev.tooFast) { res.fast++; if (t - lastFastCue > 6000) { lastFastCue = t; setCue(ex.fastCue || 'Slow down', 'warn'); after(coach.vary(['Slower.', 'Slow it down.', 'Control it.'], 'fast'), 'fast'); } }
+            else if (faults.includes('chin')) { setCue('Get your chin over the bar', 'warn'); after('Chin over the bar.', 'chin'); }
+            else if (faults.includes('slow')) { setCue('Slower: 3 to 5 seconds down', 'warn'); after('Slower on the way down.', 'slow'); }
             else if (!faults.length) setCue('Good rep', 'good');
             if (target && res.reps >= target) { setCue('Set done', 'good'); setTimeout(finish, 1200); }
           } else if (ev?.type === 'partial') {
             res.partials++; cleanStreak = 0; beep('partial');
-            if (t - lastPartialCue > 3000) { lastPartialCue = t; setCue(ex.partialCue || 'Full range', 'warn'); speak(ex.partialCue || 'Full range'); }
+            if (t - lastPartialCue > 3000) { lastPartialCue = t; setCue(ex.partialCue || 'Full range', 'warn'); coach.say(ex.partialCue || 'Full range.', { kind: 'cue', key: 'partial', gap: 8000, maxPerSet: 2 }); }
             monitor.endRep();
           }
         } else if (hold) {
@@ -427,15 +516,18 @@ async function runStep() {
           $count.textContent = sec;
           $status.textContent = inPos ? 'Holding' : 'Get into position';
           const cue = monitor.update(pose, t, inPos);
-          if (cue) { setCue(cue, 'warn'); speak(cue); }
-          if (sec !== lastSpokenSec && sec > 0 && (sec % 10 === 0 || (step.target - sec <= 3 && step.target - sec > 0))) { lastSpokenSec = sec; beep('tick'); speak(String(step.target - sec <= 3 ? step.target - sec : sec), { interrupt: true }); }
+          if (cue) { setCue(cue.cue, 'warn'); coach.say(cue.say || cue.cue, { kind: 'cue', key: 'cue:' + cue.id, gap: 9000, maxPerSet: 2 }); }
+          if (sec !== lastSpokenSec && sec > 0 && (sec % 10 === 0 || (step.target - sec <= 3 && step.target - sec > 0))) { lastSpokenSec = sec; beep('tick'); if (step.target - sec > 3) coach.say(num(sec), { kind: 'count' }); void ({ interrupt: true }); }
           res.holdSec = ms / 1000;
           if (step.target && sec >= step.target) { setTimeout(() => { monitor.endRep(); finish(); }, 300); return; }
         }
       } else {
         drawSkeleton(canvas, video, null);
         if (t - lastSeen > 1500) $status.textContent = 'Step back so your whole body is in view';
-        if (t - lastSeen > 3000 && t - lastVisCue > 10000) { lastVisCue = t; speak(seenOnce ? "I can't see you. Step back into the frame." : `Get into position. ${faceText || 'Whole body in the frame.'}`, { level: 1 }); }
+        if (ready && t - lastSeen > 7000 && t - lastVisCue > 25000) {
+          lastVisCue = t; struggled = true;
+          coach.say(visTries++ === 0 ? (seenOnce ? "I've lost you. Step back into the frame." : `I can't see you yet. ${E.FACE[step.ex] || 'Get your whole body in the frame.'}`) : 'Still can\'t see you. Try moving the phone further back, about three metres.', { kind: 'coach', key: 'vis', gap: 20000 });
+        }
       }
     }
     requestAnimationFrame(tick);
@@ -473,9 +565,9 @@ function rest(sec, nxt) {
   if (w) w.onchange = () => { const v = parseFloat(w.value); if (Number.isFinite(v)) weights[nxt.ex] = v; else delete weights[nxt.ex]; store.set('weights', weights); };
   const myLoop = ++loopId;
   const clock = document.getElementById('clock');
-  speak(`Rest ${sec} seconds. Next, ${sayName(ex.name)}${nxt.label ? `, ${nxt.label}` : `, set ${nxt.set} of ${nxt.sets}`}.`, { level: 1 });
   const cur = session.steps[session.i - 1];
-  if (E.FACE[nxt.ex] && (!cur || cur.ex !== nxt.ex)) speak(E.FACE[nxt.ex], { level: 1 });
+  const newEx = !cur || cur.ex !== nxt.ex;
+  if (newEx) setTimeout(() => coach.say(coach.vary([`Rest up. ${spoken(nxt.ex)} next.`, `Take a breather. ${spoken(nxt.ex)} coming up.`, `Rest. Then ${spoken(nxt.ex).toLowerCase()}.`], 'restnew'), { kind: 'coach', key: 'rest' + session.i, gap: 0 }), 1800);
   const go = () => { if (myLoop !== loopId) return; stopLoop(); runStep(); };
   document.getElementById('skip').onclick = go;
   document.getElementById('plus30').onclick = () => { left += 30; clock.textContent = left; };
@@ -483,10 +575,10 @@ function rest(sec, nxt) {
   const iv = setInterval(() => {
     if (myLoop !== loopId) { clearInterval(iv); return; }
     left--; clock.textContent = Math.max(0, left);
-    if (left === 30 && sec >= 45) speak(pick(['30 seconds. Shake it out and breathe.', '30 seconds left. Sip some water.', 'Halfway through your rest. Breathe deep.']), { level: 2 });
-    if (left === 10) speak(`10 seconds. Get ready for ${sayName(ex.name)}.`, { level: 1 });
-    if (left <= 3 && left > 0) { beep('tick'); speak(String(left), { interrupt: true, level: 1 }); }
-    if (left <= 0) { clearInterval(iv); beep('go'); speak('Go', { interrupt: true }); go(); }
+    if (left === 30 && sec >= 60 && Math.random() < 0.35) coach.say(coach.vary(['Shake it out.', 'Breathe.', 'Grab some water if you need it.'], 'rest30'), { kind: 'chatter', key: 'rest30', gap: 120000 });
+    if (left === 10) coach.say(coach.vary(['Ten seconds.', 'Ten seconds, get set.', 'Get ready.'], 'ten'), { kind: 'coach', key: 'ten' + session.i, gap: 0 });
+    if (left <= 3 && left > 0) beep('tick');
+    if (left <= 0) { clearInterval(iv); beep('go'); go(); }
   }, 1000);
 }
 
@@ -497,7 +589,8 @@ function endSession() {
   const rec = { id: s.id, date: s.date, routineId: s.routineId, routineName: s.routineName, week: s.week, sets: s.results };
   if (rec.sets.length && !s.practice) { log.push(rec); store.set('log', log); }
   const totalReps = rec.sets.reduce((a, x) => a + (x.reps || 0), 0);
-  speak(rec.sets.length ? `Session complete. ${rec.sets.length} sets and ${totalReps} reps. Nice work, see you next session.` : 'Session ended.', { level: 1 });
+  void totalReps;
+  if (rec.sets.length) coach.say(coach.vary(["That's the session. Great work today.", "And that's a wrap. Well done.", 'Session done. Nice work.'], 'end'), { kind: 'coach', gap: 0 });
   summary(rec, s.practice);
 }
 
@@ -546,6 +639,9 @@ function settingsView() {
       <li class="row between"><span>Voice</span><input type="checkbox" id="voice" ${settings.voice ? 'checked' : ''} style="width:26px;height:26px"></li>
       <li class="row between"><span>Coach talk<br><span class="small muted">Quiet: counts + form only · Chatty: tips and encouragement</span></span>
         <select id="talk">${['quiet', 'normal', 'chatty'].map((k) => `<option value="${k}" ${settings.talk === k ? 'selected' : ''}>${k[0].toUpperCase() + k.slice(1)}</option>`).join('')}</select></li>
+      <li class="row between"><span>Coach voice</span>
+        <select id="voiceName" style="max-width:55%"><option value="">Auto (most natural)</option>${englishVoices().map((v) => `<option value="${esc(v.name)}" ${settings.voiceName === v.name ? 'selected' : ''}>${esc(v.name)}</option>`).join('')}</select></li>
+      <li><button class="btn sm" id="testVoice">Test voice</button></li>
       <li class="row between"><span>Beeps</span><input type="checkbox" id="beep" ${settings.beep ? 'checked' : ''} style="width:26px;height:26px"></li>
       <li class="row between"><span>Pose model<br><span class="small muted">Full is more accurate, Lite is faster</span></span>
         <select id="model"><option value="lite" ${settings.model === 'lite' ? 'selected' : ''}>Lite</option><option value="full" ${settings.model === 'full' ? 'selected' : ''}>Full</option></select></li>
@@ -555,7 +651,9 @@ function settingsView() {
     <button class="btn block" id="export">Export all sessions (JSON)</button>
     <p class="hint">Data is stored only in this browser on this phone. Export it before clearing browser data.</p>`;
   const bind = (id, key, conv) => { document.getElementById(id).onchange = (e) => { settings[key] = conv(e.target.type === 'checkbox' ? e.target.checked : e.target.value); saveSettings(); }; };
-  bind('stage', 'pullupStage', Number); bind('rest', 'restSec', (v) => Math.max(0, Number(v) || 0)); bind('voice', 'voice', Boolean); bind('talk', 'talk', String); bind('beep', 'beep', Boolean); bind('model', 'model', String); bind('facing', 'facing', String);
+  bind('stage', 'pullupStage', Number); bind('rest', 'restSec', (v) => Math.max(0, Number(v) || 0)); bind('voice', 'voice', Boolean); bind('talk', 'talk', String); bind('beep', 'beep', Boolean);
+  document.getElementById('voiceName').onchange = (e) => { settings.voiceName = e.target.value || null; saveSettings(); pickVoice(); };
+  document.getElementById('testVoice').onclick = () => { unlockAudio(); coach.say('Nice set. Watch your elbows next time.', { kind: 'count' }); }; bind('model', 'model', String); bind('facing', 'facing', String);
   document.getElementById('export').onclick = () => {
     const blob = new Blob([JSON.stringify({ version: APP_VERSION, exported: new Date().toISOString(), weights, log }, null, 2)], { type: 'application/json' });
     const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `repcoach-${new Date().toISOString().slice(0, 10)}.json`; a.click();

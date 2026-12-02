@@ -237,7 +237,7 @@ export class FormMonitor {
     this.checks = checks; this.frames = frames; this.cooldownMs = cooldownMs;
     this.streak = {}; this.lastCue = {}; this.repFaults = new Set(); this.setFaults = {};
   }
-  /** Returns the cue text to say now (or null). */
+  /** Returns the check to cue now ({ id, cue, say }) or null. */
   update(pose, t, active = true) {
     if (!active) return null;
     let cue = null;
@@ -247,7 +247,7 @@ export class FormMonitor {
       this.streak[ch.id] = bad ? (this.streak[ch.id] || 0) + 1 : 0;
       if (this.streak[ch.id] >= (ch.frames || this.frames)) {
         this.repFaults.add(ch.id);
-        if (!cue && t - (this.lastCue[ch.id] || -1e9) > this.cooldownMs) { cue = ch.cue; this.lastCue[ch.id] = t; }
+        if (!cue && t - (this.lastCue[ch.id] || -1e9) > this.cooldownMs) { cue = ch; this.lastCue[ch.id] = t; }
       }
     }
     return cue;
@@ -266,12 +266,12 @@ const lt = (fn, x) => (p) => { const v = fn(p); return v != null && v < x; };
 const gt = (fn, x) => (p) => { const v = fn(p); return v != null && v > x; };
 
 const CHECK = {
-  bodyStraight: { id: 'body', label: 'body not straight', cue: 'Keep your body in one straight line', test: lt(M.bodyLine, 155) },
-  hingeMore: { id: 'hinge', label: 'too upright', cue: 'Hinge forward more, chest towards the floor', test: lt(M.torsoLean, 35) },
-  noLeanBack: { id: 'lean', label: 'leaning back', cue: "Don't lean back, brace your core", test: gt(M.torsoLean, 15) },
-  noSwing: { id: 'swing', label: 'swinging', cue: "Don't swing your body, go lighter if needed", test: gt(M.torsoLean, 12) },
-  backFlat: { id: 'back', label: 'upper back rounding', cue: 'Chest up, keep your back flat', test: lt(M.backLine, 140), frames: 6 },
-  chestUp: { id: 'chest', label: 'chest dropping', cue: 'Chest up', test: gt(M.torsoLean, 50) },
+  bodyStraight: { id: 'body', label: 'body not straight', cue: 'Keep your body in one straight line', say: 'Straight line, squeeze your glutes.', test: lt(M.bodyLine, 155) },
+  hingeMore: { id: 'hinge', label: 'too upright', cue: 'Hinge forward more, chest towards the floor', say: 'Hinge forward a bit more.', test: lt(M.torsoLean, 35) },
+  noLeanBack: { id: 'lean', label: 'leaning back', cue: "Don't lean back, brace your core", say: 'Stay tall, no leaning back.', test: gt(M.torsoLean, 15) },
+  noSwing: { id: 'swing', label: 'swinging', cue: "Don't swing your body, go lighter if needed", say: 'No swinging.', test: gt(M.torsoLean, 12) },
+  backFlat: { id: 'back', label: 'upper back rounding', cue: 'Chest up, keep your back flat', say: 'Chest up, flat back.', test: lt(M.backLine, 140), frames: 6 },
+  chestUp: { id: 'chest', label: 'chest dropping', cue: 'Chest up', say: 'Chest up.', test: gt(M.torsoLean, 50) },
 };
 
 /**
@@ -282,108 +282,108 @@ export const EXERCISES = {
   push_up: {
     name: 'Push-ups', mode: 'reps', view: 'side', link: 'https://darebee.com/exercises/push-ups.html',
     metric: M.elbow, counter: { startHigh: true, start: 150, end: 100, near: 120, minRepMs: 900 },
-    partialCue: 'Go lower, chest to the floor', fastCue: 'Slow down on the way down',
+    partialCue: 'Go a little lower.', fastCue: 'Slower on the way down.',
     checks: [CHECK.bodyStraight],
   },
   chest_press: {
     name: 'Chest press / floor press', mode: 'reps', view: 'side',
     metric: M.elbow, counter: { startHigh: true, start: 150, end: 100, near: 120, minRepMs: 1200 },
-    partialCue: 'Lower a bit further', fastCue: 'Control the lowering', checks: [],
+    partialCue: 'A bit lower.', fastCue: 'Control it down.', checks: [],
   },
   tri_ext: {
     name: 'Overhead triceps extension', mode: 'reps', view: 'side',
     metric: M.elbow, counter: { startHigh: true, start: 150, end: 85, near: 110, minRepMs: 1200 },
-    partialCue: 'Lower the weight further behind your head', fastCue: 'Slower, control it',
-    checks: [{ id: 'elbows', label: 'elbows flaring forward', cue: 'Keep your elbows pointing up', test: gt(M.upperArmFromUp, 35) }, CHECK.noLeanBack],
+    partialCue: 'Lower it a bit further.', fastCue: 'Slower.',
+    checks: [{ id: 'elbows', label: 'elbows flaring forward', cue: 'Keep your elbows pointing up', say: 'Elbows up.', test: gt(M.upperArmFromUp, 35) }, CHECK.noLeanBack],
   },
   shoulder_press: {
     name: 'Shoulder press', mode: 'reps', view: 'front or side',
     metric: M.elbow, counter: { startHigh: false, start: 100, end: 155, near: 140, minRepMs: 1200 },
-    partialCue: 'Press all the way up', fastCue: 'Slower on the way down',
+    partialCue: 'All the way up.', fastCue: 'Slower on the way down.',
     checks: [CHECK.noLeanBack],
   },
   lateral_raise: {
     name: 'Lateral raises', mode: 'reps', view: 'front',
     metric: (p) => { const a = M.abduction(p); return a && a.avg; },
     counter: { startHigh: false, start: 30, end: 72, near: 58, minRepMs: 1400 },
-    partialCue: 'Raise to shoulder height', fastCue: 'Slower, no momentum',
+    partialCue: 'Up to shoulder height.', fastCue: 'Slower, no momentum.',
     checks: [
-      { id: 'high', label: 'above shoulder height', cue: 'Stop at shoulder height', test: (p) => { const a = M.abduction(p); return a && a.max > 105; } },
-      { id: 'even', label: 'uneven arms', cue: 'Raise both arms evenly', test: (p) => { const a = M.abduction(p); return a && a.diff > 20; }, frames: 8 },
+      { id: 'high', label: 'above shoulder height', cue: 'Stop at shoulder height', say: 'Just to shoulder height.', test: (p) => { const a = M.abduction(p); return a && a.max > 105; } },
+      { id: 'even', label: 'uneven arms', cue: 'Raise both arms evenly', say: 'Keep both arms even.', test: (p) => { const a = M.abduction(p); return a && a.diff > 20; }, frames: 8 },
       CHECK.noSwing,
     ],
   },
   row: {
     name: 'Bent-over rows', mode: 'reps', view: 'side',
     metric: M.elbow, counter: { startHigh: true, start: 145, end: 100, near: 120, minRepMs: 1200 },
-    partialCue: 'Pull your elbows further back', fastCue: 'Slower, squeeze at the top',
+    partialCue: 'Pull a bit further back.', fastCue: 'Slower, squeeze at the top.',
     checks: [CHECK.hingeMore, CHECK.backFlat],
   },
   curl: {
     name: 'Bicep curls', mode: 'reps', view: 'side',
     metric: M.elbow, counter: { startHigh: true, start: 145, end: 65, near: 90, minRepMs: 1200 },
-    partialCue: 'Curl all the way up', fastCue: 'Slower on the way down',
-    checks: [{ id: 'elbows', label: 'elbows drifting', cue: 'Keep your elbows pinned to your sides', test: gt(M.upperArmFromDown, 30) }, CHECK.noSwing],
+    partialCue: 'All the way up.', fastCue: 'Slower on the way down.',
+    checks: [{ id: 'elbows', label: 'elbows drifting', cue: 'Keep your elbows pinned to your sides', say: 'Elbows in.', test: gt(M.upperArmFromDown, 30) }, CHECK.noSwing],
   },
   db_deadlift: {
     name: 'Dumbbell deadlift', mode: 'reps', view: 'side',
     metric: M.hip, counter: { startHigh: true, start: 160, end: 115, near: 135, minRepMs: 1800 },
-    partialCue: 'Hinge a little deeper, hips back', fastCue: 'Control the way down',
+    partialCue: 'A little deeper, hips back.', fastCue: 'Control the way down.',
     checks: [CHECK.backFlat],
   },
   rear_delt: {
     name: 'Bent-over lateral raises', mode: 'reps', view: 'front or side',
     metric: (p) => { const a = M.armFromDownBoth(p); return a && a.avg; },
     counter: { startHigh: false, start: 25, end: 62, near: 48, minRepMs: 1300 },
-    partialCue: 'Raise your arms out wider', fastCue: 'Slower, no swinging',
+    partialCue: 'Arms out wider.', fastCue: 'Slower.',
     checks: [CHECK.hingeMore],
   },
   upright_row: {
     name: 'Upright rows', mode: 'reps', view: 'front',
     metric: (p) => { const a = M.upperArmFromDownBoth(p); return a && a.avg; },
     counter: { startHigh: false, start: 30, end: 70, near: 55, minRepMs: 1200 },
-    partialCue: 'Pull elbows up to chest height', fastCue: 'Slower',
-    checks: [{ id: 'high', label: 'elbows above shoulders', cue: 'Stop when elbows reach shoulder height', test: (p) => { const a = M.upperArmFromDownBoth(p); return a && a.avg > 100; } }],
+    partialCue: 'Elbows a bit higher.', fastCue: 'Slower',
+    checks: [{ id: 'high', label: 'elbows above shoulders', cue: 'Stop when elbows reach shoulder height', say: 'Elbows to shoulder height, no higher.', test: (p) => { const a = M.upperArmFromDownBoth(p); return a && a.avg > 100; } }],
   },
   goblet_squat: {
     name: 'Goblet squat', mode: 'reps', view: 'side',
     metric: M.knee, counter: { startHigh: true, start: 160, end: 100, near: 120, minRepMs: 1400 },
-    partialCue: 'A bit deeper', fastCue: 'Slower on the way down',
+    partialCue: 'A bit deeper.', fastCue: 'Slower on the way down.',
     checks: [CHECK.chestUp],
   },
   reverse_lunge: {
     name: 'Reverse lunge', mode: 'reps', view: 'side', perSide: true,
     metric: M.kneeMin, counter: { startHigh: true, start: 160, end: 105, near: 125, minRepMs: 1200 },
-    partialCue: 'Drop your back knee lower', fastCue: 'Slower',
-    checks: [{ id: 'upright', label: 'leaning forward', cue: 'Stay tall through your chest', test: gt(M.torsoLean, 25) }],
+    partialCue: 'Back knee lower.', fastCue: 'Slower',
+    checks: [{ id: 'upright', label: 'leaning forward', cue: 'Stay tall through your chest', say: 'Stay tall.', test: gt(M.torsoLean, 25) }],
   },
   glute_bridge: {
     name: 'Bridges', mode: 'reps', view: 'side',
     metric: M.hip, counter: { startHigh: false, start: 145, end: 165, near: 155, minRepMs: 900 },
-    partialCue: 'Push your hips higher and squeeze', fastCue: 'Squeeze at the top', checks: [],
+    partialCue: 'Hips higher, squeeze.', fastCue: 'Squeeze at the top.', checks: [],
   },
   forward_bend: {
     name: 'Forward bends', mode: 'reps', view: 'side',
     metric: M.hip, counter: { startHigh: true, start: 160, end: 120, near: 140, minRepMs: 1800 },
-    partialCue: 'Hinge further, flat back', fastCue: 'Hold 2 seconds at the bottom',
-    checks: [CHECK.backFlat, { id: 'knees', label: 'knees too bent', cue: 'Keep your legs nearly straight', test: lt(M.knee, 140) }],
+    partialCue: 'Hinge a bit further.', fastCue: 'Hold it at the bottom.',
+    checks: [CHECK.backFlat, { id: 'knees', label: 'knees too bent', cue: 'Keep your legs nearly straight', say: 'Legs a bit straighter.', test: lt(M.knee, 140) }],
   },
   shoulder_taps: {
     name: 'Shoulder taps', mode: 'reps', view: 'front',
     metric: M.tapReach, counter: { startHigh: true, start: 1.3, end: 0.65, near: 0.9, minRepMs: 400, alpha: 0.7 },
-    partialCue: 'Touch the opposite shoulder', fastCue: 'Slower, keep hips still',
-    checks: [{ id: 'hips', label: 'hips rocking', cue: 'Keep your hips still, feet a bit wider', test: gt(M.hipTilt, 0.35) }, CHECK.bodyStraight],
+    partialCue: 'Touch your shoulder.', fastCue: 'Slower, hips still.',
+    checks: [{ id: 'hips', label: 'hips rocking', cue: 'Keep your hips still, feet a bit wider', say: 'Hips still.', test: gt(M.hipTilt, 0.35) }, CHECK.bodyStraight],
   },
   up_down_plank: {
     name: 'Up-and-down planks', mode: 'reps', view: 'side',
     metric: M.elbowBoth, counter: { startHigh: true, start: 150, end: 110, near: 130, minRepMs: 1200 },
-    partialCue: 'Go all the way down to your forearms', fastCue: 'Slower, keep hips level',
+    partialCue: 'All the way down to your forearms.', fastCue: 'Slower.',
     checks: [CHECK.bodyStraight],
   },
   side_bridge: {
     name: 'Side bridges', mode: 'reps', view: 'front', perSide: true, link: 'https://darebee.com/exercises/side-bridges.html',
     metric: M.bodyLine, counter: { startHigh: false, start: 150, end: 166, near: 158, minRepMs: 900 },
-    partialCue: 'Lift your hips higher', fastCue: 'Slower', checks: [],
+    partialCue: 'Hips higher.', fastCue: 'Slower', checks: [],
   },
   dead_hang: {
     name: 'Dead hang', mode: 'hold', view: 'front', link: 'https://www.darebee.com/challenges/negative-pullup-challenge.html',
@@ -393,13 +393,13 @@ export const EXERCISES = {
   band_pullup: {
     name: 'Band-assisted pull-ups', mode: 'reps', view: 'front',
     metric: M.elbowBoth, counter: { startHigh: true, start: 145, end: 85, near: 110, minRepMs: 1200 },
-    partialCue: 'Pull higher, chin over the bar', fastCue: 'Lower slowly',
+    partialCue: 'Chin over the bar.', fastCue: 'Lower slowly.',
     chinCheck: true, checks: [],
   },
   pullup: {
     name: 'Strict pull-ups', mode: 'reps', view: 'front',
     metric: M.elbowBoth, counter: { startHigh: true, start: 145, end: 85, near: 110, minRepMs: 1200 },
-    partialCue: 'Pull higher, chin over the bar', fastCue: 'Lower slowly',
+    partialCue: 'Chin over the bar.', fastCue: 'Lower slowly.',
     chinCheck: true, checks: [],
   },
   negative: {
