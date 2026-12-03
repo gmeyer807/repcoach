@@ -1,7 +1,7 @@
 import * as E from './engine.js';
 import * as W from './watch.js';
 
-const APP_VERSION = '0.5.1';
+const APP_VERSION = '0.6.0';
 const MODELS = {
   lite: 'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task',
   full: 'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_full/float16/1/pose_landmarker_full.task',
@@ -289,6 +289,7 @@ function home() {
     <h2>All sessions</h2>
     ${Object.entries(E.ROUTINES).map(([id, r]) => `<button class="btn block" style="margin:6px 0;text-align:left" data-go="overview:${id}">${esc(r.name)}</button>`).join('')}
     <button class="btn block" style="margin:6px 0;text-align:left" data-go="run">Log a run</button>
+    ${W.available() ? '<button class="btn block" style="margin:6px 0;text-align:left" data-go="day">Watch day summary (sleep, resting HR, steps)</button>' : ''}
     <h2>Practice one exercise</h2>
     <div class="row"><select id="practice" class="grow">${Object.entries(E.EXERCISES).filter(([, x]) => x.mode !== 'manual').map(([id, x]) => `<option value="${id}">${esc(x.name)}</option>`).join('')}</select>
       <button class="btn" id="practiceGo">Go</button></div>
@@ -709,6 +710,36 @@ function watchCard(el, rec, changed) {
   render();
 }
 
+/** End-of-day watch summary: sleep, resting heart rate, steps, calories, workouts. */
+async function dayView(offset = 0) {
+  offset = Number(offset) || 0;
+  const d0 = new Date(); d0.setHours(0, 0, 0, 0); d0.setDate(d0.getDate() + offset);
+  const label = offset === 0 ? 'Today' : offset === -1 ? 'Yesterday' : fmtDate(d0.toISOString());
+  app.innerHTML = `<button class="btn ghost sm" data-go="home">← Home</button><h1>Watch day</h1>
+    <div class="row" style="margin-bottom:8px">
+      <button class="btn sm" data-go="day:${offset - 1}">← Earlier</button>
+      <b class="grow" style="text-align:center">${esc(label)}</b>
+      ${offset < 0 ? `<button class="btn sm" data-go="day:${offset + 1}">Later →</button>` : '<span style="width:84px"></span>'}
+    </div>
+    <pre class="summary" id="daySum">Reading from Health Connect…</pre>
+    <p class="hint">Sync first: open Samsung Health and pull down on the home screen. Sleep needs the watch on overnight.</p>
+    <button class="btn primary block" id="dayShare" disabled>Share / copy</button>`;
+  const out = document.getElementById('daySum');
+  if (!W.available()) { out.textContent = 'Only available in the RepCoach Android app.'; return; }
+  try {
+    let st = await W.status();
+    if (st === 'no-permission') st = await W.connect();
+    if (st !== 'ok') { out.textContent = 'RepCoach can\'t read your watch data yet. Open Settings → Watch → Connect.'; return; }
+    const text = W.dayText(await W.day(d0.getTime()), Intl.DateTimeFormat().resolvedOptions().timeZone);
+    out.textContent = text;
+    const share = document.getElementById('dayShare'); share.disabled = false;
+    share.onclick = async () => {
+      try { if (navigator.share) await navigator.share({ text }); else { await navigator.clipboard.writeText(text); alert('Copied'); } }
+      catch { try { await navigator.clipboard.writeText(text); alert('Copied'); } catch { /* ignore */ } }
+    };
+  } catch (e) { out.textContent = `Could not read watch data (${e?.message || e}).`; }
+}
+
 /** Log a run: import it from the watch (Android app) or type it in. */
 async function runView() {
   app.innerHTML = `<button class="btn ghost sm" data-go="home">← Home</button><h1>Log a run</h1>
@@ -733,15 +764,15 @@ async function runView() {
     let st = await W.status();
     if (st === 'no-permission') st = await W.connect();
     if (st !== 'ok') { box.innerHTML = '<p class="small">RepCoach can\'t read your watch data yet. Open Settings → Watch → Connect.</p>'; return; }
-    const ws = (await W.workouts(new Date(Date.now() - 8 * 864e5).toISOString(), new Date().toISOString(), { route: true }))
-      .filter((w) => /RUN|WALK|HIK/i.test(w.workoutType || ''));
+    const ws = (await W.workouts(new Date(Date.now() - 8 * 864e5).toISOString(), new Date().toISOString()))
+      .filter(({ w }) => W.isRunType(w.workoutType)).map(({ w, hr }) => ({ w, d: W.summarizeWorkout(w, hr) }));
     if (!ws.length) { box.innerHTML = '<p class="small">No runs or walks from the last 8 days. Open Samsung Health on the phone and pull down to sync, then come back.</p>'; return; }
-    box.innerHTML = `<p class="muted small">Runs from the last 8 days. Tap one to save it.</p>` + ws.map((w, i) => {
-      const d = W.summarizeWorkout(w); const done = log.some((x) => x.id === 'run-' + Date.parse(w.startDate));
-      return `<button class="btn block" style="margin:6px 0;text-align:left" data-run="${i}"><b>${esc(fmtDate(w.startDate))} ${esc(hhmm(w.startDate))}</b>${done ? ' · saved' : ''}<br>
-        <span class="small muted">${esc(W.watchLine(d).split('\n')[0].replace(/^Watch: /, ''))}</span></button>`;
+    box.innerHTML = `<p class="muted small">Runs and walks from the last 8 days. Tap one to save it.</p>` + ws.map(({ w, d }, i) => {
+      const done = log.some((x) => x.id === 'run-' + Date.parse(w.startDate));
+      return `<button class="btn block" style="margin:6px 0;text-align:left" data-run="${i}"><b>${esc(W.typeName(w.workoutType))} · ${esc(fmtDate(w.startDate))} ${esc(hhmm(w.startDate))}</b>${done ? ' · saved' : ''}<br>
+        <span class="small muted">${esc(W.watchLine(d).replace(/^Watch: /, ''))}</span></button>`;
     }).join('');
-    box.querySelectorAll('[data-run]').forEach((b) => { b.onclick = () => { const w = ws[Number(b.dataset.run)]; addRun(w.startDate, w.endDate, W.summarizeWorkout(w)); }; });
+    box.querySelectorAll('[data-run]').forEach((b) => { b.onclick = () => { const { w, d } = ws[Number(b.dataset.run)]; addRun(w.startDate, w.endDate, d); }; });
   } catch (e) { box.innerHTML = `<p class="small">Could not read watch data (${esc(e?.message || e)}).</p>`; }
 }
 
@@ -809,8 +840,8 @@ async function watchSettings(el) {
   if (!W.available()) return;
   const st = await W.status();
   const msg = {
-    ok: 'Connected. After a session, tap “Pull from watch” on the summary. Runs: Home → Log a run.',
-    'no-permission': 'Not connected yet. Tap Connect and allow workouts and heart rate. In Samsung Health also turn on Settings → Health Connect so the watch data is shared.',
+    ok: 'Connected. After a session, tap “Pull from watch” on the summary. Runs: Home → Log a run. Sleep, resting HR and steps: Home → Watch day summary.',
+    'no-permission': 'Not connected yet. Tap Connect and allow all (exercise, heart rate, sleep, steps, calories…). In Samsung Health also turn on Settings → Health Connect so the watch data is shared.',
     'no-health-connect': 'Health Connect is not available on this phone.',
   }[st] || '';
   el.innerHTML = `<p class="small">${esc(msg)}</p>${W.lastError ? `<p class="small muted">Details: ${esc(W.lastError)}</p>` : ''}<div class="row">
@@ -826,11 +857,12 @@ app.addEventListener('click', (e) => {
   const b = e.target.closest('[data-go]');
   if (!b) return;
   const [view, arg] = b.dataset.go.split(':');
-  ({ home, overview, summary, history, run: runView, settings: settingsView })[view]?.(arg);
+  ({ home, overview, summary, history, run: runView, day: dayView, settings: settingsView })[view]?.(arg);
 });
 
 home();
 Promise.all([W.init(), initNativeSpeech()]).then(([native]) => {
+  if (native && !session && app.querySelector('[data-go="settings"]')) home();
   if (!native && 'serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 });
 // warm up the model in the background so the first set starts quickly

@@ -10,7 +10,7 @@ First run needs internet to download the pose model (~6 MB); after that it is ca
 ## Android app (watch data)
 The same web app is wrapped with Capacitor (`android/`) so it can read Galaxy Watch data through Health Connect
 (watch → Samsung Health → Health Connect → RepCoach): heart rate, calories and duration for each session, and
-runs with distance, pace and km splits. The Android app uses native text-to-speech (the WebView has no speechSynthesis).
+runs with distance and pace, plus a daily summary: sleep and stages, resting heart rate, steps, calories, SpO2. The Android app uses native text-to-speech (the WebView has no speechSynthesis).
 
 **Install:** every push builds `RepCoach.apk` (GitHub Actions) and attaches it to the release `android-<branch>`.
 Open that release on the phone, download the APK and install it (allow "Install unknown apps" for your browser once).
@@ -26,7 +26,7 @@ Build locally: `npm ci && npm run android`, then open `android/` in Android Stud
 ## Files
 - `engine.js` – geometry, `RepCounter`, `HoldTimer`, `FormMonitor`, exercise library, routines, session summary (pure JS, tested in node)
 - `app.js` – UI, camera, MediaPipe loop, voice cues, rest timer, local log
-- `watch.js` – Health Connect bridge + workout matching/summary (pure helpers tested in node)
+- `watch.js` – Health Connect bridge (@capgo/capacitor-health): workout matching, day summary (sleep, resting HR, steps, calories); pure helpers tested in node
 - `sw.js` – offline cache; `vendor/` – `@mediapipe/tasks-vision` 1.2.3 (Apache-2.0)
 - `test/` – `npm test`
 

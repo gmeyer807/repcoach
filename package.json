@@ -8,7 +8,7 @@
     "@capacitor-community/text-to-speech": "^8.0.2",
     "@capacitor/android": "^8.6.3",
     "@capacitor/core": "^8.6.3",
-    "capacitor-health": "^8.4.0"
+    "@capgo/capacitor-health": "^8.14.1"
   },
   "scripts": {
     "build": "node scripts/build-www.mjs",
