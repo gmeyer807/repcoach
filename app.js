@@ -1,6 +1,7 @@
 import * as E from './engine.js';
+import * as W from './watch.js';
 
-const APP_VERSION = '0.4.1';
+const APP_VERSION = '0.5.0';
 const MODELS = {
   lite: 'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task',
   full: 'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_full/float16/1/pose_landmarker_full.task',
@@ -38,9 +39,30 @@ const fmtDate = (d) => new Date(d).toLocaleDateString('en-ZA', { weekday: 'long'
 
 const TALK = { quiet: 0, normal: 1, chatty: 2 };
 /** level 0 = always (counts, form cues), 1 = normal coaching, 2 = chatty extras */
+// Speech: the browser's speechSynthesis on the web; the Android app's WebView has none,
+// so there the native text-to-speech plugin is used instead (same interface below).
+let nativeTTS = null; let nativeVoices = []; let nativeSpeaking = false; let speakId = 0;
+const speech = {
+  ok: () => !!nativeTTS || 'speechSynthesis' in window,
+  busy: () => (nativeTTS ? nativeSpeaking : speechSynthesis.speaking || speechSynthesis.pending),
+  cancel() { if (nativeTTS) { nativeSpeaking = false; speakId++; nativeTTS.stop().catch(() => {}); } else speechSynthesis.cancel(); },
+  speak(text) {
+    if (nativeTTS) {
+      nativeSpeaking = true; const id = ++speakId;
+      const opts = { text, lang: voice?.lang || 'en-GB', rate: 1.0, pitch: 1.0, volume: 1.0, queueStrategy: 0 };
+      if (voice && Number.isInteger(voice.idx)) opts.voice = voice.idx;
+      nativeTTS.speak(opts).catch(() => {}).finally(() => { if (id === speakId) nativeSpeaking = false; });
+      return;
+    }
+    const u = new SpeechSynthesisUtterance(text);
+    if (voice) { u.voice = voice; u.lang = voice.lang; } else u.lang = 'en-GB';
+    u.rate = 1.0; u.pitch = 1.0;
+    speechSynthesis.speak(u);
+  },
+};
 // Pick the most natural English voice on the phone (or the one chosen in Settings).
 let voice = null;
-function englishVoices() { return ('speechSynthesis' in window ? speechSynthesis.getVoices() : []).filter((v) => /^en([-_]|$)/i.test(v.lang)); }
+function englishVoices() { return (nativeTTS ? nativeVoices : 'speechSynthesis' in window ? speechSynthesis.getVoices() : []).filter((v) => /^en([-_]|$)/i.test(v.lang)); }
 function pickVoice() {
   const vs = englishVoices();
   if (settings.voiceName) { voice = vs.find((v) => v.name === settings.voiceName) || null; if (voice) return; }
@@ -49,6 +71,16 @@ function pickVoice() {
   voice = vs.sort((a, b) => score(b) - score(a))[0] || null;
 }
 if ('speechSynthesis' in window) { pickVoice(); speechSynthesis.onvoiceschanged = pickVoice; }
+async function initNativeSpeech() {
+  try {
+    const { Capacitor, registerPlugin } = await import('./vendor/capacitor-core.js');
+    if (!Capacitor.isNativePlatform()) return;
+    nativeTTS = registerPlugin('TextToSpeech');
+    const { voices } = await nativeTTS.getSupportedVoices();
+    nativeVoices = (voices || []).map((v, idx) => ({ ...v, idx }));
+    pickVoice();
+  } catch { nativeTTS = null; }
+}
 
 /**
  * The coach decides what is worth saying. Kinds:
@@ -62,20 +94,20 @@ const coach = {
   last: {}, perSet: {}, said: new Set(),
   newSet() { this.perSet = {}; },
   say(text, { kind = 'coach', key = text, gap = 45000, maxPerSet = 99 } = {}) {
-    if (!text || !settings.voice || !('speechSynthesis' in window)) return false;
+    if (!text || !settings.voice || !speech.ok()) return false;
     const lvl = { count: 0, cue: 0, coach: 1, chatter: 2 }[kind];
     if (lvl > (TALK[settings.talk] ?? 2)) return false;
     const now = performance.now();
     if (kind !== 'count') {
       if (now - (this.last[key] ?? -1e9) < gap) return false;
       if ((this.perSet[key] || 0) >= maxPerSet) return false;
-      if (speechSynthesis.speaking && kind === 'chatter') return false;
-      if (speechSynthesis.speaking && kind === 'coach' && this.lastKind === 'coach') {
+      if (speech.busy() && kind === 'chatter') return false;
+      if (speech.busy() && kind === 'coach' && this.lastKind === 'coach') {
         // wait for the current line to finish instead of talking over it; only the newest waiting line is kept
         clearTimeout(this.waitT);
         const started = now;
         const retry = () => {
-          if (!speechSynthesis.speaking) { this.say(text, { kind, key, gap, maxPerSet }); return; }
+          if (!speech.busy()) { this.say(text, { kind, key, gap, maxPerSet }); return; }
           if (performance.now() - started < 5000) this.waitT = setTimeout(retry, 250);
         };
         this.waitT = setTimeout(retry, 250);
@@ -83,11 +115,8 @@ const coach = {
       }
     }
     this.last[key] = now; this.perSet[key] = (this.perSet[key] || 0) + 1; this.lastKind = kind;
-    if (speechSynthesis.speaking || speechSynthesis.pending) speechSynthesis.cancel();
-    const u = new SpeechSynthesisUtterance(text);
-    if (voice) { u.voice = voice; u.lang = voice.lang; } else u.lang = 'en-GB';
-    u.rate = 1.0; u.pitch = 1.0;
-    speechSynthesis.speak(u);
+    if (speech.busy()) speech.cancel();
+    speech.speak(text);
     return true;
   },
   /** Pick a line from a pool, avoiding the ones used most recently. */
@@ -241,7 +270,8 @@ function home() {
       return `<div class="card today"><div class="pill">Today</div><h1>Run + stretch</h1>
         <ul class="list small">${RUN_PLAN.map(([w, t]) => `<li><b>${w}</b><br>${esc(t)}</li>`).join('')}</ul>
         <div class="strip">${E.STRETCH_IMAGES.run.map((u) => imgTag(u)).join('')}</div>
-        <p class="small muted">Carry your phone for pace. After: lying hamstring stretch with a strap or towel, 3 × 30 s each leg (push your heel into the strap for 5 s, relax, go a bit further). Then: <a href="https://darebee.com/workouts/hamstring-stretch-workout.html" target="_blank" rel="noopener">Hamstring Stretch</a> · <a href="https://darebee.com/workouts/hip-flexors-workout.html" target="_blank" rel="noopener">Hip Flexors</a></p></div>`;
+        <p class="small muted">Start a run on your watch (Samsung Health) and wait for the GPS lock; it tracks pace, distance and heart rate. After: lying hamstring stretch with a strap or towel, 3 × 30 s each leg (push your heel into the strap for 5 s, relax, go a bit further). Then: <a href="https://darebee.com/workouts/hamstring-stretch-workout.html" target="_blank" rel="noopener">Hamstring Stretch</a> · <a href="https://darebee.com/workouts/hip-flexors-workout.html" target="_blank" rel="noopener">Hip Flexors</a></p>
+        <button class="btn primary block" data-go="run">Log this run</button></div>`;
     }
     if (today === 'stretch') {
       return `<div class="card today"><div class="pill">Today</div><h1>Stretch (10–15 min)</h1>
@@ -258,12 +288,13 @@ function home() {
     ${todayCard()}
     <h2>All sessions</h2>
     ${Object.entries(E.ROUTINES).map(([id, r]) => `<button class="btn block" style="margin:6px 0;text-align:left" data-go="overview:${id}">${esc(r.name)}</button>`).join('')}
+    <button class="btn block" style="margin:6px 0;text-align:left" data-go="run">Log a run</button>
     <h2>Practice one exercise</h2>
     <div class="row"><select id="practice" class="grow">${Object.entries(E.EXERCISES).filter(([, x]) => x.mode !== 'manual').map(([id, x]) => `<option value="${id}">${esc(x.name)}</option>`).join('')}</select>
       <button class="btn" id="practiceGo">Go</button></div>
     <h2>History</h2>
     ${log.length ? log.slice().reverse().slice(0, 5).map((s) => `<div class="card"><div class="row between"><b>${esc(s.routineName)}</b><span class="muted small">${esc(new Date(s.date).toLocaleDateString('en-ZA'))}</span></div>
-      <p class="small muted">${s.sets.length} sets</p><button class="btn sm" data-go="summary:${s.id}">View / share</button></div>`).join('') : '<p class="muted">No sessions yet.</p>'}
+      <p class="small muted">${esc(recLine(s))}</p><button class="btn sm" data-go="summary:${s.id}">View / share</button></div>`).join('') : '<p class="muted">No sessions yet.</p>'}
     ${log.length > 5 ? `<button class="btn ghost" data-go="history">All history</button>` : ''}
     <p class="muted small" style="margin-top:28px">v${APP_VERSION} · pose tracking runs on your phone; nothing is uploaded.</p>`;
   document.getElementById('practiceGo').onclick = () => {
@@ -586,7 +617,7 @@ function endSession() {
   stopCamera(); keepAwake(false);
   const s = session; session = null;
   if (!s) { home(); return; }
-  const rec = { id: s.id, date: s.date, routineId: s.routineId, routineName: s.routineName, week: s.week, sets: s.results };
+  const rec = { id: s.id, date: s.date, end: new Date().toISOString(), routineId: s.routineId, routineName: s.routineName, week: s.week, sets: s.results };
   if (rec.sets.length && !s.practice) { log.push(rec); store.set('log', log); }
   const totalReps = rec.sets.reduce((a, x) => a + (x.reps || 0), 0);
   void totalReps;
@@ -594,25 +625,33 @@ function endSession() {
   summary(rec, s.practice);
 }
 
+const fullSummary = (rec) => [E.sessionSummary(rec), rec.watch ? W.watchLine(rec.watch) : ''].filter(Boolean).join('\n');
+const recLine = (s) => (s.routineId === 'run' ? (s.watch ? W.watchLine(s.watch).split('\n')[0].replace(/^Watch[^:]*: /, '') : 'Run') : `${s.sets.length} sets${s.watch?.avgHr ? ` · avg ${s.watch.avgHr} bpm` : ''}`);
+const hhmm = (iso) => new Date(iso).toLocaleTimeString('en-ZA', { hour: '2-digit', minute: '2-digit' });
+
 function summary(rec, practice = false) {
   if (typeof rec === 'string') rec = log.find((x) => x.id === rec);
   if (!rec) { home(); return; }
-  const text = E.sessionSummary(rec);
+  const save = () => { if (!practice) store.set('log', log); };
+  const text = fullSummary(rec);
   app.innerHTML = `
     <button class="btn ghost sm" data-go="home">← Home</button>
     <h1>${practice ? 'Practice done' : 'Session saved'}</h1>
     <p class="muted small">Send this to Claude to update your training log.</p>
     <pre class="summary" id="sum">${esc(text)}</pre>
+    <div class="card" id="watchCard"></div>
     <label class="muted small">Add a note (how it felt, any pain, sleep):</label>
     <textarea id="note" placeholder="e.g. back felt fine, slept 6 h">${esc(rec.note || '')}</textarea>
     <div class="row" style="margin-top:10px">
       <button class="btn primary grow" id="share">Share / copy</button>
       ${practice ? '' : '<button class="btn" id="del">Delete</button>'}
     </div>`;
+  const refresh = () => { document.getElementById('sum').textContent = fullSummary(rec); };
+  watchCard(document.getElementById('watchCard'), rec, () => { save(); refresh(); });
   const note = document.getElementById('note');
-  note.oninput = () => { rec.note = note.value; document.getElementById('sum').textContent = E.sessionSummary(rec); if (!practice) store.set('log', log); };
+  note.oninput = () => { rec.note = note.value; refresh(); save(); };
   document.getElementById('share').onclick = async () => {
-    const t = E.sessionSummary(rec);
+    const t = fullSummary(rec);
     try {
       if (navigator.share) await navigator.share({ text: t });
       else { await navigator.clipboard.writeText(t); alert('Copied'); }
@@ -622,10 +661,94 @@ function summary(rec, practice = false) {
   if (del) del.onclick = () => { if (confirm('Delete this session?')) { const i = log.findIndex((x) => x.id === rec.id); if (i >= 0) log.splice(i, 1); store.set('log', log); home(); } };
 }
 
+/** Watch data for a session: pull it from Health Connect (Android app) or type it in. */
+function watchCard(el, rec, changed) {
+  const isRun = rec.routineId === 'run';
+  const render = (msg = '') => {
+    const d = rec.watch;
+    el.innerHTML = `<b>Watch data</b>
+      ${d ? `<pre class="summary small">${esc(W.watchLine(d))}</pre>` : '<p class="small muted">Heart rate, calories and duration from your Galaxy Watch.</p>'}
+      ${msg ? `<p class="small">${esc(msg)}</p>` : ''}
+      <div class="row">
+        ${W.available() ? `<button class="btn ${d ? '' : 'primary'} grow" id="wPull">${d ? 'Pull again' : 'Pull from watch'}</button>` : ''}
+        <button class="btn ${W.available() || d ? 'ghost' : ''} sm" id="wType">${d ? 'Edit' : 'Type in'}</button>
+      </div>
+      <div id="wForm"></div>`;
+    const pull = document.getElementById('wPull');
+    if (pull) pull.onclick = async () => {
+      pull.disabled = true; pull.textContent = 'Looking…';
+      try {
+        let st = await W.status();
+        if (st === 'no-permission') st = await W.connect();
+        if (st === 'no-health-connect') { render('Health Connect is not available. Open Settings → Watch to set it up.'); return; }
+        if (st !== 'ok') { render('RepCoach needs permission to read workouts and heart rate. Open Settings → Watch → Connect.'); return; }
+        const w = await W.forSession(rec);
+        if (!w) {
+          const from = new Date(Date.parse(rec.date) - W.PAD_MS).toISOString(); const to = new Date(Date.parse(rec.end || rec.date) + W.PAD_MS).toISOString();
+          render(`No watch workout found between ${hhmm(from)} and ${hhmm(to)}. Open Samsung Health on the phone and pull down to sync, then try again. Next time, start a workout on the watch when you start the session.`);
+          return;
+        }
+        rec.watch = w; changed(); render();
+      } catch (e) { render(`Could not read watch data (${e?.message || e}). You can type it in instead.`); }
+    };
+    document.getElementById('wType').onclick = () => {
+      const d = rec.watch || {};
+      const f = (id, label, val, step = 1) => `<li class="row between"><span>${label}</span><input type="number" inputmode="decimal" id="${id}" min="0" step="${step}" value="${val ?? ''}"></li>`;
+      document.getElementById('wForm').innerHTML = `<ul class="list">
+        ${f('wMin', 'Duration (min)', d.minutes)}${f('wAvg', 'Avg heart rate (bpm)', d.avgHr)}${f('wMax', 'Max heart rate (bpm)', d.maxHr)}${f('wKcal', 'Calories (kcal)', d.kcal)}
+        ${isRun ? f('wKm', 'Distance (km)', d.km, 0.01) : ''}</ul>
+        <button class="btn primary block" id="wSave">Save watch data</button>`;
+      document.getElementById('wSave').onclick = () => {
+        const n = (id) => { const v = parseFloat(document.getElementById(id)?.value); return Number.isFinite(v) && v > 0 ? v : undefined; };
+        const w = { ...(rec.watch || {}), source: 'manual', minutes: n('wMin'), avgHr: n('wAvg'), maxHr: n('wMax'), kcal: n('wKcal') };
+        if (isRun) { w.km = n('wKm'); w.paceSecPerKm = w.km && w.minutes ? Math.round((w.minutes * 60) / w.km) : undefined; delete w.splits; }
+        rec.watch = w; changed(); render();
+      };
+    };
+  };
+  render();
+}
+
+/** Log a run: import it from the watch (Android app) or type it in. */
+async function runView() {
+  app.innerHTML = `<button class="btn ghost sm" data-go="home">← Home</button><h1>Log a run</h1>
+    <div id="runList"><p class="muted small">${W.available() ? 'Looking for runs on your watch…' : ''}</p></div>
+    <button class="btn block" id="runManual">Type it in instead</button>`;
+  const addRun = (date, end, watch) => {
+    const rec = { id: 'run-' + Date.parse(date), date, end, routineId: 'run', routineName: 'Run', week: E.planWeek(new Date(date)).abs, sets: [], watch };
+    const i = log.findIndex((x) => x.id === rec.id);
+    if (i >= 0) log[i] = { ...log[i], watch }; else { log.push(rec); log.sort((a, b) => Date.parse(a.date) - Date.parse(b.date)); }
+    store.set('log', log); summary(log.find((x) => x.id === rec.id));
+  };
+  document.getElementById('runManual').onclick = () => {
+    const now = new Date(); const end = now.toISOString(); const start = new Date(now - 40 * 60000).toISOString();
+    addRun(start, end, null);
+  };
+  const box = document.getElementById('runList');
+  if (!W.available()) {
+    box.innerHTML = '<p class="muted small">Install the RepCoach Android app to import runs from your watch automatically. In the browser, type the numbers in from Samsung Health.</p>';
+    return;
+  }
+  try {
+    let st = await W.status();
+    if (st === 'no-permission') st = await W.connect();
+    if (st !== 'ok') { box.innerHTML = '<p class="small">RepCoach can\'t read your watch data yet. Open Settings → Watch → Connect.</p>'; return; }
+    const ws = (await W.workouts(new Date(Date.now() - 8 * 864e5).toISOString(), new Date().toISOString(), { route: true }))
+      .filter((w) => /RUN|WALK|HIK/i.test(w.workoutType || ''));
+    if (!ws.length) { box.innerHTML = '<p class="small">No runs or walks from the last 8 days. Open Samsung Health on the phone and pull down to sync, then come back.</p>'; return; }
+    box.innerHTML = `<p class="muted small">Runs from the last 8 days. Tap one to save it.</p>` + ws.map((w, i) => {
+      const d = W.summarizeWorkout(w); const done = log.some((x) => x.id === 'run-' + Date.parse(w.startDate));
+      return `<button class="btn block" style="margin:6px 0;text-align:left" data-run="${i}"><b>${esc(fmtDate(w.startDate))} ${esc(hhmm(w.startDate))}</b>${done ? ' · saved' : ''}<br>
+        <span class="small muted">${esc(W.watchLine(d).split('\n')[0].replace(/^Watch: /, ''))}</span></button>`;
+    }).join('');
+    box.querySelectorAll('[data-run]').forEach((b) => { b.onclick = () => { const w = ws[Number(b.dataset.run)]; addRun(w.startDate, w.endDate, W.summarizeWorkout(w)); }; });
+  } catch (e) { box.innerHTML = `<p class="small">Could not read watch data (${esc(e?.message || e)}).</p>`; }
+}
+
 function history() {
   app.innerHTML = `<button class="btn ghost sm" data-go="home">← Home</button><h1>History</h1>
     ${log.slice().reverse().map((s) => `<div class="card"><div class="row between"><b>${esc(s.routineName)}</b><span class="muted small">${esc(new Date(s.date).toLocaleDateString('en-ZA'))}</span></div>
-      <button class="btn sm" data-go="summary:${s.id}">View / share</button></div>`).join('') || '<p class="muted">No sessions yet.</p>'}`;
+      <p class="small muted">${esc(recLine(s))}</p><button class="btn sm" data-go="summary:${s.id}">View / share</button></div>`).join('') || '<p class="muted">No sessions yet.</p>'}`;
 }
 
 function settingsView() {
@@ -648,16 +771,54 @@ function settingsView() {
       <li class="row between"><span>Camera</span>
         <select id="facing"><option value="user" ${settings.facing === 'user' ? 'selected' : ''}>Front (selfie)</option><option value="environment" ${settings.facing === 'environment' ? 'selected' : ''}>Back</option></select></li>
     </ul></div>
+    <h2>Watch</h2>
+    <div class="card" id="watchSet"><p class="small muted">${W.available() ? 'Checking Health Connect…' : 'Install the RepCoach Android app to pull heart rate, calories and runs from your Galaxy Watch automatically. In the browser you can type them in after a session.'}</p></div>
+    <h2>Data</h2>
     <button class="btn block" id="export">Export all sessions (JSON)</button>
-    <p class="hint">Data is stored only in this browser on this phone. Export it before clearing browser data.</p>`;
+    <button class="btn block" id="import" style="margin-top:8px">Import sessions (JSON)</button>
+    <input type="file" id="importFile" accept="application/json,.json" hidden>
+    <p class="hint">Data is stored only in ${W.available() ? 'this app' : 'this browser'} on this phone. Export it before clearing ${W.available() ? 'app' : 'browser'} data. Moving from the web version to the app: export there, import here.</p>`;
   const bind = (id, key, conv) => { document.getElementById(id).onchange = (e) => { settings[key] = conv(e.target.type === 'checkbox' ? e.target.checked : e.target.value); saveSettings(); }; };
   bind('stage', 'pullupStage', Number); bind('rest', 'restSec', (v) => Math.max(0, Number(v) || 0)); bind('voice', 'voice', Boolean); bind('talk', 'talk', String); bind('beep', 'beep', Boolean);
   document.getElementById('voiceName').onchange = (e) => { settings.voiceName = e.target.value || null; saveSettings(); pickVoice(); };
   document.getElementById('testVoice').onclick = () => { unlockAudio(); coach.say('Nice set. Watch your elbows next time.', { kind: 'count' }); }; bind('model', 'model', String); bind('facing', 'facing', String);
   document.getElementById('export').onclick = () => {
     const blob = new Blob([JSON.stringify({ version: APP_VERSION, exported: new Date().toISOString(), weights, log }, null, 2)], { type: 'application/json' });
-    const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `repcoach-${new Date().toISOString().slice(0, 10)}.json`; a.click();
+    const name = `repcoach-${new Date().toISOString().slice(0, 10)}.json`;
+    const file = new File([blob], name, { type: 'application/json' });
+    if (W.available() && navigator.canShare?.({ files: [file] })) { navigator.share({ files: [file], title: name }).catch(() => {}); return; }
+    const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; a.click();
   };
+  const fileIn = document.getElementById('importFile');
+  document.getElementById('import').onclick = () => fileIn.click();
+  fileIn.onchange = async () => {
+    try {
+      const data = JSON.parse(await fileIn.files[0].text());
+      const ids = new Set(log.map((x) => x.id)); let added = 0;
+      for (const r of data.log || []) if (r && r.id && !ids.has(r.id)) { log.push(r); added++; }
+      log.sort((a, b) => Date.parse(a.date) - Date.parse(b.date));
+      Object.assign(weights, data.weights || {});
+      store.set('log', log); store.set('weights', weights);
+      alert(`Imported ${added} session${added === 1 ? '' : 's'} and your dumbbell weights.`);
+    } catch { alert('That file could not be read. Use a RepCoach export (.json).'); }
+  };
+  watchSettings(document.getElementById('watchSet'));
+}
+
+async function watchSettings(el) {
+  if (!W.available()) return;
+  const st = await W.status();
+  const msg = {
+    ok: 'Connected. After a session, tap “Pull from watch” on the summary. Runs: Home → Log a run.',
+    'no-permission': 'Not connected yet. Tap Connect and allow workouts and heart rate. In Samsung Health also turn on Settings → Health Connect so the watch data is shared.',
+    'no-health-connect': 'Health Connect is not available on this phone.',
+  }[st] || '';
+  el.innerHTML = `<p class="small">${esc(msg)}</p><div class="row">
+    ${st !== 'ok' ? '<button class="btn primary grow" id="wConnect">Connect</button>' : ''}
+    <button class="btn ${st === 'ok' ? 'grow' : ''}" id="wOpen">Open Health Connect</button></div>`;
+  const c = document.getElementById('wConnect');
+  if (c) c.onclick = async () => { await W.connect(); watchSettings(el); };
+  document.getElementById('wOpen').onclick = () => W.openSettings();
 }
 
 // ---------------- routing ----------------
@@ -665,10 +826,12 @@ app.addEventListener('click', (e) => {
   const b = e.target.closest('[data-go]');
   if (!b) return;
   const [view, arg] = b.dataset.go.split(':');
-  ({ home, overview, summary, history, settings: settingsView })[view]?.(arg);
+  ({ home, overview, summary, history, run: runView, settings: settingsView })[view]?.(arg);
 });
 
 home();
-if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+Promise.all([W.init(), initNativeSpeech()]).then(([native]) => {
+  if (!native && 'serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+});
 // warm up the model in the background so the first set starts quickly
 setTimeout(() => { getLandmarker().catch(() => {}); }, 1500);

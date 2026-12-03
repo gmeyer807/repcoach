@@ -1,0 +1,6 @@
+{
+  "appId": "io.github.gmeyer807.repcoach",
+  "appName": "RepCoach",
+  "webDir": "www",
+  "android": { "allowMixedContent": false }
+}

@@ -7,11 +7,28 @@ turns joint angles into rep counts, partial-rep and tempo feedback, and per-exer
 **Install:** open the GitHub Pages link in Chrome on Android → menu → *Add to Home screen / Install app*.
 First run needs internet to download the pose model (~6 MB); after that it is cached.
 
+## Android app (watch data)
+The same web app is wrapped with Capacitor (`android/`) so it can read Galaxy Watch data through Health Connect
+(watch → Samsung Health → Health Connect → RepCoach): heart rate, calories and duration for each session, and
+runs with distance, pace and km splits. The Android app uses native text-to-speech (the WebView has no speechSynthesis).
+
+**Install:** every push builds `RepCoach.apk` (GitHub Actions) and attaches it to the release `android-<branch>`.
+Open that release on the phone, download the APK and install it (allow "Install unknown apps" for your browser once).
+New builds install over the old one and keep your data (fixed signing key in `android/app/repcoach-debug.keystore`).
+
+**One-time setup:** Samsung Health → Settings → Health Connect → allow sharing (exercise, heart rate, calories, distance).
+Then RepCoach → Settings → Watch → Connect.
+
+**Moving from the web version:** web Settings → Export, then app Settings → Import.
+
+Build locally: `npm ci && npm run android`, then open `android/` in Android Studio.
+
 ## Files
 - `engine.js` – geometry, `RepCounter`, `HoldTimer`, `FormMonitor`, exercise library, routines, session summary (pure JS, tested in node)
 - `app.js` – UI, camera, MediaPipe loop, voice cues, rest timer, local log
+- `watch.js` – Health Connect bridge + workout matching/summary (pure helpers tested in node)
 - `sw.js` – offline cache; `vendor/` – `@mediapipe/tasks-vision` 1.2.3 (Apache-2.0)
-- `test/engine.test.mjs` – `node test/engine.test.mjs`
+- `test/` – `npm test`
 
 ## Tuning
 Each exercise in `EXERCISES` has a metric, start/end thresholds (degrees) and checks. Adjust thresholds there.

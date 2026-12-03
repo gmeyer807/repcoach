@@ -1,1 +1,18 @@
-{"type":"module","private":true}
+{
+  "type": "module",
+  "private": true,
+  "devDependencies": {
+    "@capacitor/cli": "^8.6.3"
+  },
+  "dependencies": {
+    "@capacitor-community/text-to-speech": "^8.0.2",
+    "@capacitor/android": "^8.6.3",
+    "@capacitor/core": "^8.6.3",
+    "capacitor-health": "^8.4.0"
+  },
+  "scripts": {
+    "build": "node scripts/build-www.mjs",
+    "test": "node test/engine.test.mjs && node test/watch.test.mjs",
+    "android": "npm run build && npx cap sync android"
+  }
+}

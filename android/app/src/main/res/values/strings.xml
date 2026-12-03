@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">RepCoach</string>
+    <string name="title_activity_main">RepCoach</string>
+    <string name="package_name">io.github.gmeyer807.repcoach</string>
+    <string name="custom_url_scheme">io.github.gmeyer807.repcoach</string>
+</resources>

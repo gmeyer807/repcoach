@@ -1,0 +1,66 @@
+name: Android APK
+
+on:
+  push:
+    branches: [main, android-app]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install and test
+        run: |
+          npm ci
+          npm test
+
+      - name: Copy web app into the Android project
+        run: |
+          npm run build
+          npx cap sync android
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+          cache: gradle
+
+      - name: Build APK
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon --stacktrace
+          cp app/build/outputs/apk/debug/app-debug.apk ../RepCoach.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: RepCoach-apk
+          path: RepCoach.apk
+
+      - name: Publish as a download (GitHub release)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BRANCH: ${{ github.ref_name }}
+        run: |
+          VERSION=$(node -p "require('fs').readFileSync('app.js','utf8').match(/APP_VERSION = '([^']+)'/)[1]")
+          TAG="android-${BRANCH//\//-}"
+          gh release delete "$TAG" --yes --cleanup-tag 2>/dev/null || true
+          gh release create "$TAG" RepCoach.apk \
+            --target "$GITHUB_SHA" \
+            --title "RepCoach Android v$VERSION ($BRANCH)" \
+            --notes "Built from ${GITHUB_SHA::7} on $BRANCH. Open this page on your phone, tap RepCoach.apk, then Install." \
+            --prerelease
