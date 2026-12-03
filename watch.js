@@ -100,16 +100,26 @@ export async function init() {
 }
 export const available = () => !!Health;
 
+/** Granted map from the plugin: Android returns { NAME: bool }, iOS an array of { NAME: bool }. */
+export function grantedMap(permissions) {
+  if (Array.isArray(permissions)) return Object.assign({}, ...permissions);
+  return permissions && typeof permissions === 'object' ? permissions : {};
+}
+
+export let lastError = '';
 /** 'ok' | 'no-permission' | 'no-health-connect' | 'web' */
 export async function status() {
   if (!Health) return 'web';
+  lastError = '';
   try {
     const { available: a } = await Health.isHealthAvailable();
     if (!a) return 'no-health-connect';
+  } catch (e) { lastError = e?.message || String(e); return 'no-health-connect'; }
+  try {
     const { permissions } = await Health.checkHealthPermissions({ permissions: PERMS });
-    const granted = Object.assign({}, ...permissions);
+    const granted = grantedMap(permissions);
     return granted.READ_WORKOUTS && granted.READ_HEART_RATE ? 'ok' : 'no-permission';
-  } catch { return 'no-health-connect'; }
+  } catch (e) { lastError = e?.message || String(e); return 'no-permission'; }
 }
 export async function connect() {
   if (!Health) return 'web';

@@ -1,7 +1,7 @@
 import * as E from './engine.js';
 import * as W from './watch.js';
 
-const APP_VERSION = '0.5.0';
+const APP_VERSION = '0.5.1';
 const MODELS = {
   lite: 'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task',
   full: 'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_full/float16/1/pose_landmarker_full.task',
@@ -813,7 +813,7 @@ async function watchSettings(el) {
     'no-permission': 'Not connected yet. Tap Connect and allow workouts and heart rate. In Samsung Health also turn on Settings → Health Connect so the watch data is shared.',
     'no-health-connect': 'Health Connect is not available on this phone.',
   }[st] || '';
-  el.innerHTML = `<p class="small">${esc(msg)}</p><div class="row">
+  el.innerHTML = `<p class="small">${esc(msg)}</p>${W.lastError ? `<p class="small muted">Details: ${esc(W.lastError)}</p>` : ''}<div class="row">
     ${st !== 'ok' ? '<button class="btn primary grow" id="wConnect">Connect</button>' : ''}
     <button class="btn ${st === 'ok' ? 'grow' : ''}" id="wOpen">Open Health Connect</button></div>`;
   const c = document.getElementById('wConnect');

@@ -1,6 +1,6 @@
 // Run: node test/watch.test.mjs
 import assert from 'node:assert/strict';
-import { pickWorkout, summarizeWorkout, kmSplits, watchLine, fmtPace } from '../watch.js';
+import { pickWorkout, summarizeWorkout, kmSplits, watchLine, fmtPace, grantedMap } from '../watch.js';
 
 let passed = 0;
 const test = (name, fn) => { try { fn(); passed++; console.log('ok  ', name); } catch (e) { console.error('FAIL', name, '\n', e); process.exitCode = 1; } };
@@ -51,6 +51,12 @@ test('km splits from a GPS route', () => {
 
 test('typed-in data is labelled', () => {
   assert.match(watchLine({ source: 'manual', minutes: 40, avgHr: 120 }), /^Watch \(typed in\): 40 min · avg 120 bpm/);
+});
+
+test('reads granted permissions in both plugin shapes', () => {
+  assert.deepEqual(grantedMap({ READ_WORKOUTS: true, READ_HEART_RATE: false }), { READ_WORKOUTS: true, READ_HEART_RATE: false });
+  assert.deepEqual(grantedMap([{ READ_WORKOUTS: true }, { READ_HEART_RATE: true }]), { READ_WORKOUTS: true, READ_HEART_RATE: true });
+  assert.deepEqual(grantedMap(undefined), {});
 });
 
 console.log(`\n${passed} passed`);
