@@ -215,9 +215,8 @@ export async function day(dayStartMs) {
   const rhr = (await samples('restingHeartRate', dayStartMs, end)).map((x) => x.value);
   if (rhr.length) d.restingHr = Math.round(rhr.at(-1));
   else {
-    let hr = await samples('heartRate', nightFrom, nightTo);
-    if (hr.length < 10) hr = await samples('heartRate', dayStartMs, end);
-    d.restingHr = restingEstimate(hr); d.restingEst = !!d.restingHr;
+    // Only estimate from overnight heart rate: daytime readings overstate resting HR.
+    d.restingHr = restingEstimate(await samples('heartRate', nightFrom, nightTo)); d.restingEst = !!d.restingHr;
   }
   d.steps = await total('steps', dayStartMs, end);
   const dist = await total('distance', dayStartMs, end); if (dist) d.distanceKm = round(dist / 1000, 1);
