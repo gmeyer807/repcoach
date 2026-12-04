@@ -2,7 +2,7 @@ import * as E from './engine.js';
 import * as W from './watch.js';
 import * as S from './sync.js';
 
-const APP_VERSION = '0.8.0';
+const APP_VERSION = '0.9.0';
 const MODELS = {
   lite: 'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task',
   full: 'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_full/float16/1/pose_landmarker_full.task',
@@ -40,6 +40,7 @@ async function syncNow({ force = false } = {}) {
       for (const off of [0, -1, -2, -3, -4, -5, -6]) {
         const d0 = new Date(); d0.setHours(0, 0, 0, 0); d0.setDate(d0.getDate() + off);
         const data = await W.day(d0.getTime());
+        if (off === 0) { store.set('watchToday', { date: S.localDate(d0.getTime()), data }); lastWatchRead = Date.now(); }
         days.push({ date: S.localDate(d0.getTime()), text: W.dayText(data, Intl.DateTimeFormat().resolvedOptions().timeZone), data });
       }
     }
@@ -193,7 +194,7 @@ async function keepAwake(on) {
 }
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState !== 'visible') return;
-  if (session) keepAwake(true); else syncNow().catch(() => {});
+  if (session) keepAwake(true); else { syncNow().catch(() => {}); if (document.getElementById('dash')) refreshDashboard(); }
 });
 
 // ---------------- pose model + camera ----------------
@@ -313,14 +314,17 @@ function home() {
     return `<div class="card today"><div class="pill">Today</div><h1>Rest day</h1><p class="muted">Eat well, sleep well. Optional easy run or walk.</p></div>`;
   };
   app.innerHTML = `
-    <div class="row between"><div><h1>RepCoach</h1><div class="muted small">${esc(fmtDate(new Date()))}</div></div>
-      <button class="btn ghost sm" data-go="settings">Settings</button></div>
+    <div class="top"><div><div class="date">${esc(new Date().toLocaleDateString('en-ZA', { weekday: 'long', day: 'numeric', month: 'long' }))}</div><div class="title">Today</div></div>
+      <button class="iconbtn" data-go="settings" aria-label="Settings">⚙</button></div>
+    <div id="dash">${dashboard()}</div>
+    <h2>Training</h2>
     ${started ? '' : `<div class="banner">Your plan starts Monday 7 December. You can try any session now to test the camera.</div>`}
     ${todayCard()}
-    <h2>All sessions</h2>
-    ${Object.entries(E.ROUTINES).map(([id, r]) => `<button class="btn block" style="margin:6px 0;text-align:left" data-go="overview:${id}">${esc(r.name)}</button>`).join('')}
-    <button class="btn block" style="margin:6px 0;text-align:left" data-go="run">Log a run</button>
-    ${W.available() ? '<button class="btn block" style="margin:6px 0;text-align:left" data-go="day">Watch day summary (sleep, resting HR, steps)</button>' : ''}
+    <div class="actions">
+      ${Object.entries(E.ROUTINES).map(([id, r]) => `<button class="btn" data-go="overview:${id}">${esc(r.name)}</button>`).join('')}
+      <button class="btn" data-go="run">Log a run</button>
+      ${W.available() ? '<button class="btn" data-go="day">Watch day details</button>' : ''}
+    </div>
     <h2>Practice one exercise</h2>
     <div class="row"><select id="practice" class="grow">${Object.entries(E.EXERCISES).filter(([, x]) => x.mode !== 'manual').map(([id, x]) => `<option value="${id}">${esc(x.name)}</option>`).join('')}</select>
       <button class="btn" id="practiceGo">Go</button></div>
@@ -333,6 +337,76 @@ function home() {
     const id = document.getElementById('practice').value;
     startSession({ practice: id });
   };
+  refreshDashboard();
+}
+
+// ---------------- Today dashboard ----------------
+// Two sources: Claude's update for the day (coach/YYYY-MM-DD.json in the sync repo, written from the chat)
+// and live watch data from Health Connect. Both are cached so the dashboard shows instantly.
+const todayKey = () => S.localDate(Date.now());
+let dashBusy = false; let lastWatchRead = 0;
+function ringSvg(frac, color) {
+  const r = 30; const c = 2 * Math.PI * r; const f = Math.max(0, Math.min(1, frac || 0));
+  return `<svg viewBox="0 0 74 74"><circle class="track" cx="37" cy="37" r="${r}" fill="none" stroke-width="9"/>
+    <circle cx="37" cy="37" r="${r}" fill="none" stroke="${color}" stroke-width="9" stroke-linecap="round" stroke-dasharray="${(f * c).toFixed(1)} ${c.toFixed(1)}"/></svg>`;
+}
+const fmtN = (n) => (Number.isFinite(n) ? Math.round(n).toLocaleString('en-ZA').replace(/\u00a0/g, ' ') : '–');
+const hm = (min) => `${Math.floor(min / 60)}<small>h</small> ${Math.round(min % 60)}<small>m</small>`;
+function dashboard() {
+  const c = store.get('coach', null); const coach = c && c.date === todayKey() ? c : null;
+  const wd = store.get('watchToday', null); const w = wd && wd.date === todayKey() ? wd.data : null;
+  const out = [];
+  if (coach?.note) {
+    out.push(`<div class="card coach"><div class="av">C</div><div><div class="meta">Claude · ${esc(new Date(coach.updated).toLocaleTimeString('en-ZA', { hour: '2-digit', minute: '2-digit' }))}</div>
+      <div>${esc(coach.note)}</div></div></div>`);
+  }
+  // food rings
+  const t = coach?.totals || {}; const g = coach?.targets || { protein: [120, 140], kcal: [2900, 3100] };
+  out.push(`<div class="card"><div class="rings">
+      <div class="ring">${ringSvg((t.protein || 0) / g.protein[0], 'var(--c-protein)')}<div><div class="lbl">Protein</div><div class="val">${fmtN(t.protein)}<small class="goal"> g</small></div><div class="goal">goal ${g.protein[0]}+ g</div></div></div>
+      <div class="ring">${ringSvg((t.kcal || 0) / g.kcal[0], 'var(--c-food)')}<div><div class="lbl">Calories</div><div class="val">${fmtN(t.kcal)}</div><div class="goal">goal ${fmtN(g.kcal[0])}+ kcal</div></div></div>
+    </div>
+    ${coach?.checks?.length ? `<div class="chips">${coach.checks.map((x) => `<span class="chip ${x.have >= x.goal ? 'ok' : ''}">${x.have >= x.goal ? '✓ ' : ''}${esc(x.label)} ${x.have}/${x.goal}</span>`).join('')}</div>` : ''}
+    ${coach ? '' : `<p class="small muted" style="margin-top:12px">${settings.syncToken ? 'No update from Claude yet today. Tell Claude what you ate and it appears here.' : 'Turn on Settings → Sync to Claude to see your food log here.'}</p>`}
+  </div>`);
+  // watch tiles
+  const steps = w?.steps; const run = (w?.workouts || []).at(-1); const sl = w?.sleep; const hr = w?.restingHr || w?.hrDay?.avg;
+  out.push(`<div class="tiles">
+    <div class="tile"><div class="t"><i style="background:var(--c-steps)"></i>Steps</div><div class="v">${fmtN(steps)}</div><div class="s">goal 8 000</div><div class="bar"><b style="width:${Math.min(100, ((steps || 0) / 8000) * 100)}%;background:var(--c-steps)"></b></div></div>
+    <div class="tile"><div class="t"><i style="background:var(--c-active)"></i>Exercise</div>${run ? `<div class="v">${run.km ? `${run.km}<small>km</small>` : `${run.minutes}<small>min</small>`}</div><div class="s">${esc(W.typeName(run.type))} · ${run.minutes} min${run.avgHr ? ` · ${run.avgHr} bpm` : ''}</div>` : '<div class="v">–</div><div class="s">No workout yet</div>'}</div>
+    <div class="tile"><div class="t"><i style="background:var(--c-sleep)"></i>Sleep</div><div class="v">${sl ? hm(sl.asleepMin) : '–'}</div><div class="s">${sl ? 'last night' : 'wear the watch to bed'}</div></div>
+    <div class="tile"><div class="t"><i style="background:var(--c-heart)"></i>Heart rate</div><div class="v">${hr ? `${hr}<small>bpm</small>` : '–'}</div><div class="s">${w?.restingHr ? 'resting' : w?.hrDay ? 'average today' : W.available() ? 'reading…' : 'Android app only'}</div></div>
+  </div>`);
+  // meals
+  if (coach?.meals?.length) {
+    out.push(`<h2>Meals</h2><div class="card">${coach.meals.map((m) => `<div class="meal"><div class="dot ${m.done ? 'done' : ''}">${m.done ? '✓' : ''}</div>
+      <div><div class="slot">${esc(m.slot)}</div><div class="small ${m.done ? '' : 'muted'}">${esc(m.done ? m.ate || m.plan : m.plan)}</div>${m.done && m.ate && m.plan ? `<div class="small muted">Plan: ${esc(m.plan)}</div>` : ''}</div>
+      <div class="num">${m.protein ? `${m.protein} g` : ''}${m.kcal ? `<br>${fmtN(m.kcal)} kcal` : ''}</div></div>`).join('')}</div>`);
+  }
+  // done / to do
+  if (coach?.todo?.length || coach?.done?.length) {
+    out.push(`<h2>Today's list</h2><div class="card"><ul class="list todo">
+      ${(coach.done || []).map((x) => `<li class="done"><div class="dot">✓</div><span>${esc(x)}</span></li>`).join('')}
+      ${(coach.todo || []).map((x) => `<li><div class="dot"></div><span>${esc(x)}</span></li>`).join('')}</ul></div>`);
+  }
+  return out.join('');
+}
+async function refreshDashboard() {
+  if (dashBusy) return; dashBusy = true;
+  let changed = false;
+  try {
+    if (settings.syncToken) {
+      const txt = await S.fetchFile(settings.syncRepo || S.DEFAULT_REPO, settings.syncToken, `coach/${todayKey()}.json`).catch(() => null);
+      if (txt) { try { store.set('coach', JSON.parse(txt)); changed = true; } catch { /* bad file */ } }
+    }
+    if (W.available() && Date.now() - lastWatchRead > 5 * 60000 && (await W.status()) === 'ok') {
+      lastWatchRead = Date.now();
+      const d0 = new Date(); d0.setHours(0, 0, 0, 0);
+      store.set('watchToday', { date: todayKey(), data: await W.day(d0.getTime()) }); changed = true;
+    }
+  } catch { /* offline: keep cached */ } finally { dashBusy = false; }
+  const el = document.getElementById('dash');
+  if (changed && el) el.innerHTML = dashboard();
 }
 
 function overview(routineId) {

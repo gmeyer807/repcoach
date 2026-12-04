@@ -56,3 +56,12 @@ export async function upload(repo, token, files, fetchFn = fetch) {
   }
   return written;
 }
+
+/** Read one file from the repo (raw text), or null when it doesn't exist. */
+export async function fetchFile(repo, token, path, fetchFn = fetch) {
+  const url = `https://api.github.com/repos/${repo}/contents/${path.split('/').map(encodeURIComponent).join('/')}`;
+  const r = await fetchFn(url, { headers: { Authorization: `Bearer ${token}`, Accept: 'application/vnd.github.raw+json', 'X-GitHub-Api-Version': '2022-11-28' }, cache: 'no-store' });
+  if (r.status === 404) return null;
+  if (!r.ok) throw new Error(`GitHub error ${r.status}`);
+  return r.text();
+}

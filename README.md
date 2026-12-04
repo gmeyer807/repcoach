@@ -31,7 +31,7 @@ Build locally: `npm ci && npm run android`, then open `android/` in Android Stud
 - `engine.js` – geometry, `RepCounter`, `HoldTimer`, `FormMonitor`, exercise library, routines, session summary (pure JS, tested in node)
 - `app.js` – UI, camera, MediaPipe loop, voice cues, rest timer, local log
 - `watch.js` – Health Connect bridge (@capgo/capacitor-health): workout matching, day summary (sleep, resting HR, steps, calories); pure helpers tested in node
-- `sync.js` – GitHub sync (builders tested in node)
+- `sync.js` – GitHub sync + reading Claude's daily `coach/YYYY-MM-DD.json` for the Today dashboard
 - `sw.js` – offline cache; `vendor/` – `@mediapipe/tasks-vision` 1.2.3 (Apache-2.0)
 - `test/` – `npm test`
 
