@@ -1,8 +1,9 @@
 import * as E from './engine.js';
 import * as W from './watch.js';
 import * as S from './sync.js';
+import * as V from './voice.js';
 
-const APP_VERSION = '0.9.0';
+const APP_VERSION = '0.10.0';
 const MODELS = {
   lite: 'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task',
   full: 'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_full/float16/1/pose_landmarker_full.task',
@@ -71,11 +72,28 @@ const TALK = { quiet: 0, normal: 1, chatty: 2 };
 // Speech: the browser's speechSynthesis on the web; the Android app's WebView has none,
 // so there the native text-to-speech plugin is used instead (same interface below).
 let nativeTTS = null; let nativeVoices = []; let nativeSpeaking = false; let speakId = 0;
+// Recorded voice (Emma, Kokoro) comes first; a line with any unrecorded sentence uses the phone's voice.
+const RECORDED = 'bf_emma';
+const useRecorded = () => !settings.voiceName || String(settings.voiceName).startsWith('rec:');
+let recPending = 0;
+const deviceBusy = () => (nativeTTS ? nativeSpeaking : 'speechSynthesis' in window && (speechSynthesis.speaking || speechSynthesis.pending));
 const speech = {
-  ok: () => !!nativeTTS || 'speechSynthesis' in window,
-  busy: () => (nativeTTS ? nativeSpeaking : speechSynthesis.speaking || speechSynthesis.pending),
-  cancel() { if (nativeTTS) { nativeSpeaking = false; speakId++; nativeTTS.stop().catch(() => {}); } else speechSynthesis.cancel(); },
+  ok: () => (useRecorded() && V.ready()) || !!nativeTTS || 'speechSynthesis' in window,
+  busy: () => recPending > 0 || V.busy() || deviceBusy(),
+  cancel() { V.stop(); recPending = 0; speakId++; speech.deviceCancel(); },
   speak(text) {
+    if (useRecorded() && V.ready() && V.has(text)) {
+      const id = ++speakId; recPending++;
+      V.speak(text).then((ok) => { if (!ok && id === speakId) speech.deviceSpeak(text); })
+        .catch(() => {}).finally(() => { recPending = Math.max(0, recPending - 1); });
+      return;
+    }
+    speech.deviceSpeak(text);
+  },
+  deviceCancel() {
+    if (nativeTTS) { nativeSpeaking = false; nativeTTS.stop().catch(() => {}); } else if ('speechSynthesis' in window) speechSynthesis.cancel();
+  },
+  deviceSpeak(text) {
     if (nativeTTS) {
       nativeSpeaking = true; const id = ++speakId;
       const opts = { text, lang: voice?.lang || 'en-GB', rate: 1.0, pitch: 1.0, volume: 1.0, queueStrategy: 0 };
@@ -83,6 +101,7 @@ const speech = {
       nativeTTS.speak(opts).catch(() => {}).finally(() => { if (id === speakId) nativeSpeaking = false; });
       return;
     }
+    if (!('speechSynthesis' in window)) return;
     const u = new SpeechSynthesisUtterance(text);
     if (voice) { u.voice = voice; u.lang = voice.lang; } else u.lang = 'en-GB';
     u.rate = 1.0; u.pitch = 1.0;
@@ -94,7 +113,7 @@ let voice = null;
 function englishVoices() { return (nativeTTS ? nativeVoices : 'speechSynthesis' in window ? speechSynthesis.getVoices() : []).filter((v) => /^en([-_]|$)/i.test(v.lang)); }
 function pickVoice() {
   const vs = englishVoices();
-  if (settings.voiceName) { voice = vs.find((v) => v.name === settings.voiceName) || null; if (voice) return; }
+  if (settings.voiceName && !useRecorded()) { voice = vs.find((v) => v.name === settings.voiceName) || null; if (voice) return; }
   const score = (v) => (/natural|neural|enhanced|premium|wavenet/i.test(v.name) ? 4 : 0) + (/google/i.test(v.name) ? 2 : 0)
     + (/en[-_](GB|ZA|AU|IE)/i.test(v.lang) ? 1 : 0) + (v.localService ? 0 : 1);
   voice = vs.sort((a, b) => score(b) - score(a))[0] || null;
@@ -163,13 +182,11 @@ const PRAISE = ['Nice.', 'Good.', 'Looking strong.', "That's it.", 'Good control
 const NUM = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve', 'thirteen', 'fourteen', 'fifteen', 'sixteen', 'seventeen', 'eighteen', 'nineteen', 'twenty'];
 const num = (n) => NUM[n] || String(n);
 // short spoken names
-const SAY = { chest_press: 'Chest press', tri_ext: 'Triceps extensions', db_deadlift: 'Deadlifts', rear_delt: 'Rear delt raises', goblet_squat: 'Goblet squats',
-  reverse_lunge: 'Reverse lunges', glute_bridge: 'Bridges', forward_bend: 'Forward bends', up_down_plank: 'Up-down planks', band_pullup: 'Band pull-ups',
-  pullup: 'Pull-ups', negative: 'Negatives', stabilizer: 'Stabilizer holds' };
-const spoken = (id) => SAY[id] || exName(id);
+const spoken = (id) => E.SPOKEN[id] || exName(id);
 let actx = null;
 function unlockAudio() {
   try { actx = actx || new (window.AudioContext || window.webkitAudioContext)(); if (actx.state === 'suspended') actx.resume(); } catch { /* no audio */ }
+  if (actx && useRecorded() && !V.ready()) V.use(RECORDED, actx).then((ok) => { if (ok) V.preloadAll().catch(() => {}); });
 }
 const TONES = { rep: [[880, 0.09]], partial: [[300, 0.18]], done: [[880, 0.1], [1320, 0.2]], tick: [[660, 0.06]], go: [[1046, 0.3]], warn: [[440, 0.08], [440, 0.08]] };
 function beep(kind = 'rep') {
@@ -899,7 +916,7 @@ function settingsView() {
       <li class="row between"><span>Coach talk<br><span class="small muted">Quiet: counts + form only · Chatty: tips and encouragement</span></span>
         <select id="talk">${['quiet', 'normal', 'chatty'].map((k) => `<option value="${k}" ${settings.talk === k ? 'selected' : ''}>${k[0].toUpperCase() + k.slice(1)}</option>`).join('')}</select></li>
       <li class="row between"><span>Coach voice</span>
-        <select id="voiceName" style="max-width:55%"><option value="">Auto (most natural)</option>${englishVoices().map((v) => `<option value="${esc(v.name)}" ${settings.voiceName === v.name ? 'selected' : ''}>${esc(v.name)}</option>`).join('')}</select></li>
+        <select id="voiceName" style="max-width:55%"><option value="">Emma (natural, recorded)</option><option value="device:auto" ${settings.voiceName === 'device:auto' ? 'selected' : ''}>Phone voice (auto)</option>${englishVoices().map((v) => `<option value="${esc(v.name)}" ${settings.voiceName === v.name ? 'selected' : ''}>Phone: ${esc(v.name)}</option>`).join('')}</select></li>
       <li><button class="btn sm" id="testVoice">Test voice</button></li>
       <li class="row between"><span>Beeps</span><input type="checkbox" id="beep" ${settings.beep ? 'checked' : ''} style="width:26px;height:26px"></li>
       <li class="row between"><span>Pose model<br><span class="small muted">Full is more accurate, Lite is faster</span></span>
@@ -926,7 +943,7 @@ function settingsView() {
     <p class="hint">Data is stored only in ${W.available() ? 'this app' : 'this browser'} on this phone. Export it before clearing ${W.available() ? 'app' : 'browser'} data. Moving from the web version to the app: export there, import here.</p>`;
   const bind = (id, key, conv) => { document.getElementById(id).onchange = (e) => { settings[key] = conv(e.target.type === 'checkbox' ? e.target.checked : e.target.value); saveSettings(); }; };
   bind('stage', 'pullupStage', Number); bind('rest', 'restSec', (v) => Math.max(0, Number(v) || 0)); bind('voice', 'voice', Boolean); bind('talk', 'talk', String); bind('beep', 'beep', Boolean);
-  document.getElementById('voiceName').onchange = (e) => { settings.voiceName = e.target.value || null; saveSettings(); pickVoice(); };
+  document.getElementById('voiceName').onchange = (e) => { settings.voiceName = e.target.value || null; saveSettings(); pickVoice(); unlockAudio(); };
   document.getElementById('testVoice').onclick = () => { unlockAudio(); coach.say('Nice set. Watch your elbows next time.', { kind: 'count' }); }; bind('model', 'model', String); bind('facing', 'facing', String);
   document.getElementById('export').onclick = () => {
     const blob = new Blob([JSON.stringify({ version: APP_VERSION, exported: new Date().toISOString(), weights, log }, null, 2)], { type: 'application/json' });
@@ -986,6 +1003,7 @@ app.addEventListener('click', (e) => {
 });
 
 home();
+if (useRecorded()) V.use(RECORDED).catch(() => {});
 Promise.all([W.init(), initNativeSpeech()]).then(([native]) => {
   if (native && !session && app.querySelector('[data-go="settings"]')) home();
   syncNow().catch(() => {});

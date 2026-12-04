@@ -536,6 +536,11 @@ function labelFor(exId, id) {
   return id;
 }
 
+// ---------- short spoken names (voice coach) ----------
+export const SPOKEN = { chest_press: 'Chest press', tri_ext: 'Triceps extensions', db_deadlift: 'Deadlifts', rear_delt: 'Rear delt raises', goblet_squat: 'Goblet squats',
+  reverse_lunge: 'Reverse lunges', glute_bridge: 'Bridges', forward_bend: 'Forward bends', up_down_plank: 'Up-down planks', band_pullup: 'Band pull-ups',
+  pullup: 'Pull-ups', negative: 'Negatives', stabilizer: 'Stabilizer holds' };
+
 // ---------- coaching tips (spoken at the start of a set) ----------
 export const TIPS = {
   push_up: ['Hands under your shoulders, squeeze your glutes.', 'Elbows at about 45 degrees, chest all the way down.'],

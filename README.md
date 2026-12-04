@@ -27,6 +27,14 @@ Needs a fine-grained token with access to only that repo, Contents: read and wri
 
 Build locally: `npm ci && npm run android`, then open `android/` in Android Studio.
 
+## Coach voice
+The coach speaks with **Emma**, a free Kokoro TTS voice (Apache-2.0), pre-recorded sentence by sentence into
+`voice/bf_emma/` (Opus clips, ~5 MB). `voice.js` plays the sentences of a line back-to-back on the Web Audio clock,
+so multi-sentence lines sound like one take. Unrecorded sentences fall back to the phone's voice.
+After changing what the coach says, re-record:
+`node scripts/voice-lines.mjs > voice/lines.json && python3 scripts/make-voice.py bf_emma voice/lines.json kokoro-v1.0.onnx voices-v1.0.bin`
+(model files: github.com/thewh1teagle/kokoro-onnx releases). `npm test` fails if a listed sentence has no clip.
+
 ## Files
 - `engine.js` – geometry, `RepCounter`, `HoldTimer`, `FormMonitor`, exercise library, routines, session summary (pure JS, tested in node)
 - `app.js` – UI, camera, MediaPipe loop, voice cues, rest timer, local log
