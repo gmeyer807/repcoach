@@ -12,7 +12,7 @@
   },
   "scripts": {
     "build": "node scripts/build-www.mjs",
-    "test": "node test/engine.test.mjs && node test/watch.test.mjs",
+    "test": "node test/engine.test.mjs && node test/watch.test.mjs && node test/sync.test.mjs",
     "android": "npm run build && npx cap sync android"
   }
 }

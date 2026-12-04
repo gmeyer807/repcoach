@@ -1,6 +1,6 @@
 // RepCoach service worker: app shell + MediaPipe runtime cached for offline use.
-const VERSION = 'rc-v0.6.0';
-const SHELL = ['./', 'index.html', 'styles.css', 'app.js', 'engine.js', 'watch.js', 'vendor/capacitor-core.js', 'manifest.webmanifest',
+const VERSION = 'rc-v0.7.0';
+const SHELL = ['./', 'index.html', 'styles.css', 'app.js', 'engine.js', 'watch.js', 'sync.js', 'vendor/capacitor-core.js', 'manifest.webmanifest',
   'icons/icon-192.png', 'icons/icon-512.png', 'vendor/vision_bundle.mjs', 'vendor/wasm/vision_wasm_internal.js', 'vendor/wasm/vision_wasm_internal.wasm'];
 self.addEventListener('install', (e) => { e.waitUntil(caches.open(VERSION).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting())); });
 self.addEventListener('activate', (e) => {

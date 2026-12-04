@@ -1,7 +1,8 @@
 import * as E from './engine.js';
 import * as W from './watch.js';
+import * as S from './sync.js';
 
-const APP_VERSION = '0.6.0';
+const APP_VERSION = '0.7.0';
 const MODELS = {
   lite: 'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task',
   full: 'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_full/float16/1/pose_landmarker_full.task',
@@ -23,8 +24,35 @@ const RUN_PLAN = [
 // ---------------- storage ----------------
 const store = {
   get(k, d) { try { const v = localStorage.getItem('rc_' + k); return v ? JSON.parse(v) : d; } catch { return d; } },
-  set(k, v) { try { localStorage.setItem('rc_' + k, JSON.stringify(v)); } catch { /* storage full or blocked */ } },
+  set(k, v) { try { localStorage.setItem('rc_' + k, JSON.stringify(v)); } catch { /* storage full or blocked */ } if (k === 'log') scheduleSync(); },
 };
+
+// ---- Sync to Claude (private GitHub repo) ----
+let syncTimer = null; let syncing = false;
+function scheduleSync(delay = 5000) { clearTimeout(syncTimer); syncTimer = setTimeout(() => syncNow({ force: true }), delay); }
+async function syncNow({ force = false } = {}) {
+  if (!settings.syncToken || syncing) return null;
+  if (!force && settings.lastSync && Date.now() - Date.parse(settings.lastSync) < 10 * 60000) return null;
+  syncing = true;
+  try {
+    const days = [];
+    if (W.available() && (await W.status()) === 'ok') {
+      for (const off of [0, -1]) {
+        const d0 = new Date(); d0.setHours(0, 0, 0, 0); d0.setDate(d0.getDate() + off);
+        const data = await W.day(d0.getTime());
+        days.push({ date: S.localDate(d0.getTime()), text: W.dayText(data, Intl.DateTimeFormat().resolvedOptions().timeZone), data });
+      }
+    }
+    const summaries = log.slice(-30).reverse().map((r) => ({ date: r.date, text: fullSummary(r) }));
+    const files = S.buildFiles({ log, weights, days, summaries, version: APP_VERSION, nowMs: Date.now() });
+    const n = await S.upload(settings.syncRepo || S.DEFAULT_REPO, settings.syncToken, files);
+    settings.lastSync = new Date().toISOString(); settings.syncError = ''; saveSettings();
+    return n;
+  } catch (e) {
+    settings.syncError = e?.message || String(e); saveSettings();
+    throw e;
+  } finally { syncing = false; }
+}
 const settings = Object.assign({ pullupStage: 1, restSec: 60, voice: true, talk: 'chatty', beep: true, model: 'lite', facing: 'user' }, store.get('settings', {}));
 const saveSettings = () => store.set('settings', settings);
 const weights = store.get('weights', {});
@@ -163,7 +191,10 @@ async function keepAwake(on) {
     if (!on && wakeLock) { await wakeLock.release(); wakeLock = null; }
   } catch { /* not supported */ }
 }
-document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && session) keepAwake(true); });
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState !== 'visible') return;
+  if (session) keepAwake(true); else syncNow().catch(() => {});
+});
 
 // ---------------- pose model + camera ----------------
 let landmarker = null; let landmarkerModel = null; let loadingModel = null;
@@ -804,6 +835,16 @@ function settingsView() {
     </ul></div>
     <h2>Watch</h2>
     <div class="card" id="watchSet"><p class="small muted">${W.available() ? 'Checking Health Connect…' : 'Install the RepCoach Android app to pull heart rate, calories and runs from your Galaxy Watch automatically. In the browser you can type them in after a session.'}</p></div>
+    <h2>Sync to Claude</h2>
+    <div class="card">
+      <p class="small muted">Uploads your sessions and daily watch data to a private GitHub repo whenever you open the app or save a session, so Claude can read them. No copy-pasting.</p>
+      <ul class="list">
+        <li class="row between"><span>Repo</span><input type="text" id="syncRepo" value="${esc(settings.syncRepo || S.DEFAULT_REPO)}" style="width:60%"></li>
+        <li class="row between"><span>Access key</span><input type="password" id="syncToken" placeholder="github_pat_…" value="${esc(settings.syncToken || '')}" style="width:60%" autocomplete="off"></li>
+      </ul>
+      <button class="btn primary block" id="syncBtn">Save and sync now</button>
+      <p class="small" id="syncStatus">${settings.syncError ? `Last sync failed: ${esc(settings.syncError)}` : settings.lastSync ? `Last synced ${esc(fmtDate(settings.lastSync))} ${esc(new Date(settings.lastSync).toLocaleTimeString('en-ZA', { hour: '2-digit', minute: '2-digit' }))}` : 'Not set up yet.'}</p>
+    </div>
     <h2>Data</h2>
     <button class="btn block" id="export">Export all sessions (JSON)</button>
     <button class="btn block" id="import" style="margin-top:8px">Import sessions (JSON)</button>
@@ -834,6 +875,16 @@ function settingsView() {
     } catch { alert('That file could not be read. Use a RepCoach export (.json).'); }
   };
   watchSettings(document.getElementById('watchSet'));
+  document.getElementById('syncBtn').onclick = async () => {
+    settings.syncRepo = document.getElementById('syncRepo').value.trim() || S.DEFAULT_REPO;
+    settings.syncToken = document.getElementById('syncToken').value.trim();
+    saveSettings();
+    const st = document.getElementById('syncStatus');
+    if (!settings.syncToken) { st.textContent = 'Sync is off (no key).'; return; }
+    st.textContent = 'Syncing…';
+    try { const n = await syncNow({ force: true }); st.textContent = `Synced (${n} file${n === 1 ? '' : 's'} updated).`; }
+    catch (e) { st.textContent = `Sync failed: ${e?.message || e}`; }
+  };
 }
 
 async function watchSettings(el) {
@@ -863,6 +914,7 @@ app.addEventListener('click', (e) => {
 home();
 Promise.all([W.init(), initNativeSpeech()]).then(([native]) => {
   if (native && !session && app.querySelector('[data-go="settings"]')) home();
+  syncNow().catch(() => {});
   if (!native && 'serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 });
 // warm up the model in the background so the first set starts quickly

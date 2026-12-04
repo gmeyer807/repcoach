@@ -19,6 +19,10 @@ New builds install over the old one and keep your data (fixed signing key in `an
 **One-time setup:** Samsung Health → Settings → Health Connect → allow sharing (exercise, heart rate, calories, distance).
 Then RepCoach → Settings → Watch → Connect.
 
+**Sync to Claude:** Settings → Sync to Claude uploads `sessions.json`, `days/YYYY-MM-DD.json` (watch day data for today and
+yesterday) and `latest.md` to a private repo (default `gmeyer807/repcoach-data`) on app open, on resume and after saving.
+Needs a fine-grained token with access to only that repo, Contents: read and write.
+
 **Moving from the web version:** web Settings → Export, then app Settings → Import.
 
 Build locally: `npm ci && npm run android`, then open `android/` in Android Studio.
@@ -27,6 +31,7 @@ Build locally: `npm ci && npm run android`, then open `android/` in Android Stud
 - `engine.js` – geometry, `RepCounter`, `HoldTimer`, `FormMonitor`, exercise library, routines, session summary (pure JS, tested in node)
 - `app.js` – UI, camera, MediaPipe loop, voice cues, rest timer, local log
 - `watch.js` – Health Connect bridge (@capgo/capacitor-health): workout matching, day summary (sleep, resting HR, steps, calories); pure helpers tested in node
+- `sync.js` – GitHub sync (builders tested in node)
 - `sw.js` – offline cache; `vendor/` – `@mediapipe/tasks-vision` 1.2.3 (Apache-2.0)
 - `test/` – `npm test`
 
