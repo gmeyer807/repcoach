@@ -136,13 +136,34 @@ export function dayText(d, tz) {
   if (d.hrv) vit.push(`HRV ${d.hrv} ms`);
   if (d.breathing) vit.push(`breathing ${d.breathing}/min`);
   if (vit.length) L.push(`Overnight: ${vit.join(' · ')}`);
-  if (d.weight) L.push(`Weight: ${d.weight.kg} kg (${new Date(d.weight.date).toLocaleDateString('en-ZA', { day: '2-digit', month: 'short', timeZone: tz })})`);
+  const on = (iso) => new Date(iso).toLocaleDateString('en-ZA', { day: '2-digit', month: 'short', timeZone: tz });
+  if (d.hrDay) L.push(`Heart rate today: min ${d.hrDay.min} · avg ${d.hrDay.avg} · max ${d.hrDay.max} bpm`);
+  const more = [];
+  if (d.floors) more.push(`${d.floors} floors`);
+  if (d.basalKcal) more.push(`BMR ${num(d.basalKcal)} kcal`);
+  if (d.mindfulMin) more.push(`${d.mindfulMin} min mindfulness`);
+  if (more.length) L.push(more.join(' · '));
+  const food = [];
+  if (d.waterL) food.push(`water ${d.waterL} L`);
+  if (d.foodKcal) food.push(`food ${num(d.foodKcal)} kcal`);
+  if (d.foodProtein) food.push(`protein ${d.foodProtein} g`);
+  if (food.length) L.push(`Logged in Samsung Health: ${food.join(' · ')}`);
+  if (d.weight) L.push(`Weight: ${d.weight.kg} kg (${on(d.weight.date)})`);
+  const body = [];
+  if (d.vo2max) body.push(`VO2 max ${d.vo2max.value} (${on(d.vo2max.date)})`);
+  if (d.bodyFat) body.push(`body fat ${d.bodyFat.value}% (${on(d.bodyFat.date)})`);
+  if (d.bloodPressure) body.push(`BP ${d.bloodPressure.sys}/${d.bloodPressure.dia} (${on(d.bloodPressure.date)})`);
+  if (d.bodyTemp) body.push(`temp ${d.bodyTemp.value} °C (${on(d.bodyTemp.date)})`);
+  if (d.glucose) body.push(`glucose ${d.glucose.value} mg/dL (${on(d.glucose.date)})`);
+  if (body.length) L.push(`Latest: ${body.join(' · ')}`);
   return L.join('\n');
 }
 
 // ---------------- native bridge (Android app only) ----------------
-const READ = ['workouts', 'heartRate', 'calories', 'totalCalories', 'distance', 'steps', 'sleep', 'restingHeartRate',
-  'heartRateVariability', 'oxygenSaturation', 'respiratoryRate', 'weight'];
+// Everything Health Connect can share that matters for training, recovery and nutrition.
+const READ = ['workouts', 'heartRate', 'calories', 'totalCalories', 'basalCalories', 'distance', 'steps', 'flightsClimbed', 'sleep',
+  'restingHeartRate', 'heartRateVariability', 'oxygenSaturation', 'respiratoryRate', 'vo2Max', 'weight', 'bodyFat', 'height',
+  'bloodPressure', 'bloodGlucose', 'bodyTemperature', 'dietaryWater', 'dietaryEnergyConsumed', 'dietaryProtein', 'mindfulness'];
 let Health = null;
 
 export async function init() {
@@ -229,5 +250,22 @@ export async function day(dayStartMs) {
   d.breathing = round(await ov('respiratoryRate'), 0);
   const wt = (await samples('weight', dayStartMs - 7 * 24 * H, end)).at(-1);
   if (wt) d.weight = { kg: round(wt.value, 1), date: wt.startDate };
+  // heart rate across the whole day
+  const hrDay = (await samples('heartRate', dayStartMs, end)).map((x) => x.value).filter((b) => b > 30 && b < 230);
+  if (hrDay.length) d.hrDay = { min: Math.min(...hrDay), avg: round(avg(hrDay), 0), max: Math.max(...hrDay), n: hrDay.length };
+  const sum = async (t) => { const v = (await samples(t, dayStartMs, end)).reduce((a, x) => a + (x.value || 0), 0); return v || undefined; };
+  d.floors = round(await sum('flightsClimbed'), 0);
+  d.basalKcal = await total('basalCalories', dayStartMs, end);
+  d.waterL = round(await sum('dietaryWater'), 1);
+  d.foodKcal = round(await sum('dietaryEnergyConsumed'), 0);
+  d.foodProtein = round(await sum('dietaryProtein'), 0);
+  d.mindfulMin = round(await sum('mindfulness'), 0);
+  // latest body / vitals readings (last 30 days)
+  const latest = async (t) => (await samples(t, dayStartMs - 30 * 24 * H, end)).at(-1);
+  const v = await latest('vo2Max'); if (v) d.vo2max = { value: round(v.value, 1), date: v.startDate };
+  const bf = await latest('bodyFat'); if (bf) d.bodyFat = { value: round(bf.value, 1), date: bf.startDate };
+  const bp = await latest('bloodPressure'); if (bp) d.bloodPressure = { sys: round(bp.systolic, 0), dia: round(bp.diastolic, 0), date: bp.startDate };
+  const bt = await latest('bodyTemperature'); if (bt) d.bodyTemp = { value: round(bt.value, 1), date: bt.startDate };
+  const bg = await latest('bloodGlucose'); if (bg) d.glucose = { value: round(bg.value, 0), date: bg.startDate };
   return d;
 }

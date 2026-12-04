@@ -2,7 +2,7 @@ import * as E from './engine.js';
 import * as W from './watch.js';
 import * as S from './sync.js';
 
-const APP_VERSION = '0.7.1';
+const APP_VERSION = '0.8.0';
 const MODELS = {
   lite: 'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task',
   full: 'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_full/float16/1/pose_landmarker_full.task',
@@ -37,7 +37,7 @@ async function syncNow({ force = false } = {}) {
   try {
     const days = [];
     if (W.available() && (await W.status()) === 'ok') {
-      for (const off of [0, -1]) {
+      for (const off of [0, -1, -2, -3, -4, -5, -6]) {
         const d0 = new Date(); d0.setHours(0, 0, 0, 0); d0.setDate(d0.getDate() + off);
         const data = await W.day(d0.getTime());
         days.push({ date: S.localDate(d0.getTime()), text: W.dayText(data, Intl.DateTimeFormat().resolvedOptions().timeZone), data });
@@ -837,7 +837,7 @@ function settingsView() {
     <div class="card" id="watchSet"><p class="small muted">${W.available() ? 'Checking Health Connect…' : 'Install the RepCoach Android app to pull heart rate, calories and runs from your Galaxy Watch automatically. In the browser you can type them in after a session.'}</p></div>
     <h2>Sync to Claude</h2>
     <div class="card">
-      <p class="small muted">Uploads your sessions and daily watch data to a private GitHub repo whenever you open the app or save a session, so Claude can read them. No copy-pasting.</p>
+      <p class="small muted">Uploads your sessions and the last 7 days of watch and Samsung Health data to a private GitHub repo whenever you open the app or save a session, so Claude can read them. No copy-pasting.</p>
       <ul class="list">
         <li class="row between"><span>Repo</span><input type="text" id="syncRepo" value="${esc(settings.syncRepo || S.DEFAULT_REPO)}" style="width:60%"></li>
         <li class="row between"><span>Access key</span><input type="password" id="syncToken" placeholder="github_pat_…" value="${esc(settings.syncToken || '')}" style="width:60%" autocomplete="off"></li>

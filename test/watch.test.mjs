@@ -83,4 +83,13 @@ test('day summary text', () => {
   assert.match(t, /Overnight: SpO2 96%/);
 });
 
+test('extra Samsung Health data in the day text', () => {
+  const t = dayText({ dayStart: day, hrDay: { min: 54, avg: 82, max: 187 }, floors: 6, waterL: 1.5, foodProtein: 90,
+    vo2max: { value: 44.2, date: '2026-12-04T16:00:00Z' }, bloodPressure: { sys: 118, dia: 76, date: '2026-12-01T08:00:00Z' } }, 'Africa/Johannesburg');
+  assert.match(t, /Heart rate today: min 54 · avg 82 · max 187 bpm/);
+  assert.match(t, /6 floors/);
+  assert.match(t, /Logged in Samsung Health: water 1\.5 L · protein 90 g/);
+  assert.match(t, /Latest: VO2 max 44\.2 \(04 Dec\) · BP 118\/76 \(01 Dec\)/);
+});
+
 console.log(`\n${passed} passed`);
